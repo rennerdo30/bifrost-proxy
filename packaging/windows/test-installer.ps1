@@ -46,10 +46,15 @@ function Show-Log {
 }
 function Get-Svc([string]$Name) { Get-CimInstance Win32_Service -Filter "Name='$Name'" }
 function Test-FirewallRule { [bool](Get-NetFirewallRule -DisplayName 'Bifrost Server' -ErrorAction SilentlyContinue) }
+# True once anything answers HTTP at $Url, including an error status such as
+# 401 from an API that requires a token; false if nothing listens in time.
 function Wait-Http([string]$Url, [int]$Seconds = 60) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
-        try { Invoke-RestMethod -Uri $Url -TimeoutSec 5 | Out-Null; return $true } catch { Start-Sleep -Seconds 1 }
+        try { Invoke-RestMethod -Uri $Url -TimeoutSec 5 | Out-Null; return $true } catch {
+            if ($_.Exception.Response) { return $true }
+            Start-Sleep -Seconds 1
+        }
     }
     return $false
 }
@@ -122,7 +127,10 @@ try {
     $unauthorized = $false
     try { Invoke-RestMethod -Uri 'http://127.0.0.1:7082/api/v1/config' -TimeoutSec 10 | Out-Null } catch { $unauthorized = $true }
     Assert $unauthorized 'the server API requires the generated token'
-    Assert ((Get-Content -LiteralPath (Join-Path $data 'server.yaml') -Raw) -match "token: '[0-9A-Fa-f]{64}'") 'server config has a 256-bit API token'
+    $serverYaml = Get-Content -LiteralPath (Join-Path $data 'server.yaml') -Raw
+    Assert ($serverYaml -match "token: '([0-9A-Fa-f]{64})'") 'server config has a 256-bit API token'
+    $auth = @{ Authorization = "Bearer $($Matches[1])" }
+    Assert ($null -ne (Invoke-RestMethod -Uri 'http://127.0.0.1:7082/api/v1/config' -Headers $auth -TimeoutSec 10)) 'the server API accepts the generated token'
 
     # --- Upgrade removing the client and the app; then a plain upgrade keeps that.
     Install @('/NOCLIENT', '/NOGUI') 'upgrade with /NOCLIENT /NOGUI'
