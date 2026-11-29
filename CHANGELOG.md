@@ -79,7 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mobile app upgraded from Expo SDK 55 to SDK 58 (React Native 0.88, React
   19.3). The splash screen is now configured through the `expo-splash-screen`
   config plugin, because SDK 58 no longer accepts the top-level `splash` key.
-  This also fixes the failing Mobile Typecheck & Doctor CI job
+  This also fixes the failing Mobile Typecheck & Doctor CI job. An npm override moves Expo's
+  fingerprint tool to minimatch 11, which fixes the last open advisory
+  (GHSA-g3hv-75wg-m249)
 - The monitoring compose stack now uses Prometheus v3.16 and Grafana 13.2. The
   console-template flags that Prometheus v3 removed were dropped
 - Windows- and macOS-tagged Go code is now analysed by CI. Every job runs on
