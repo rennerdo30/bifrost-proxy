@@ -915,7 +915,7 @@ The server can be deployed as a Docker container.
 ### 10.1 Dockerfile
 
 ```dockerfile
-FROM golang:1.22-alpine AS builder
+FROM golang:1.27-alpine AS builder
 WORKDIR /app
 COPY . .
 RUN go build -o bifrost-server ./cmd/server

@@ -46,7 +46,7 @@ Covered today: `api.ts`, `storage.ts`, `splitTunnelSync.ts` (rule reconciliation
 and the replace-semantics policy push), `utils/status.ts`, and `i18n.ts`.
 
 Screen components are not yet covered — that needs React Native Testing Library,
-which Expo SDK 55 does not pin.
+which Expo SDK 58 does not pin.
 
 ## Assets
 

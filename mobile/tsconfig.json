@@ -2,12 +2,14 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
+    // TypeScript 6 no longer auto-includes every @types package; the tests
+    // use node:test and node:assert.
+    "types": ["node"],
     // Tests run on Node's built-in runner via type stripping, which requires
     // explicit `.ts` specifiers. Safe with noEmit (set by expo/tsconfig.base).
     "allowImportingTsExtensions": true,
-    "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["./src/*"]
     }
   },
   "include": ["**/*.ts", "**/*.tsx"]

@@ -185,7 +185,7 @@ The rendered version of these docs is at <https://bifrost.docs.renner.dev/>.
 
 | Layer | Technology |
 |-------|------------|
-| Server & client | Go 1.25 (Cobra CLI, userspace WireGuard, OpenVPN, TUN) |
+| Server & client | Go 1.27 (Cobra CLI, userspace WireGuard, OpenVPN, TUN) |
 | Web UIs | React 19, TypeScript, Vite, Tailwind CSS (embedded into the binaries) |
 | Desktop app | Wails (Go + web frontend) |
 | Mobile app | React Native / Expo |

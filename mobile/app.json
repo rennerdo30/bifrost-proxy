@@ -6,11 +6,6 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0a0e17"
-    },
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -38,7 +33,18 @@
       ]
     },
     "plugins": [
-      "./plugins/withBifrostVpn"
+      "./plugins/withBifrostVpn",
+      "expo-status-bar",
+      "expo-splash-screen",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0a0e17",
+          "imageWidth": 200
+        }
+      ]
     ]
   }
 }
