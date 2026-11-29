@@ -268,6 +268,10 @@ access_control:
   whitelist: []               # If non-empty, only these IPs/CIDRs may connect
   blacklist: []               # These IPs/CIDRs are always blocked
 
+domain_blocklist:
+  enabled: true               # Load the built-in lite domain feed in the background
+  allowlist: []               # Exact destination names exempt from blocking
+
 # Access logging
 access_log:
   enabled: true
@@ -1183,7 +1187,7 @@ POST /api/config/reload
 
 **What requires a restart** — every other section: `server` (listeners, TLS,
 mTLS), `backends`, `auth`, `access_log`, `metrics`, `logging`, `web_ui`, `api`,
-`health_check`, `auto_update`, `network`, `session`, `mitm`, plus cache *storage*
+`health_check`, `auto_update`, `network`, `session`, `mitm`, `domain_blocklist`, plus cache *storage*
 changes.
 
 `GET /api/v1/config/meta` returns this classification per section, and

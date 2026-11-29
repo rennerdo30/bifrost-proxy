@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/rennerdo30/bifrost-proxy/internal/cache"
+	"github.com/rennerdo30/bifrost-proxy/internal/domainblocklist"
 	"github.com/rennerdo30/bifrost-proxy/internal/duration"
 	"github.com/rennerdo30/bifrost-proxy/internal/logging"
 	"github.com/rennerdo30/bifrost-proxy/internal/matcher"
@@ -15,24 +16,25 @@ import (
 
 // ServerConfig is the main configuration for the Bifrost server.
 type ServerConfig struct {
-	Server        ServerSettings      `yaml:"server" json:"server"`
-	Backends      []BackendConfig     `yaml:"backends" json:"backends"`
-	Routes        []RouteConfig       `yaml:"routes" json:"routes"`
-	Auth          AuthConfig          `yaml:"auth" json:"auth"`
-	RateLimit     RateLimitConfig     `yaml:"rate_limit" json:"rate_limit"`
-	AccessControl AccessControlConfig `yaml:"access_control" json:"access_control"`
-	AccessLog     AccessLogConfig     `yaml:"access_log" json:"access_log"`
-	Metrics       MetricsConfig       `yaml:"metrics" json:"metrics"`
-	Logging       logging.Config      `yaml:"logging" json:"logging"`
-	WebUI         WebUIConfig         `yaml:"web_ui" json:"web_ui"`
-	API           APIConfig           `yaml:"api" json:"api"`
-	HealthCheck   HealthCheckConfig   `yaml:"health_check" json:"health_check"`
-	AutoUpdate    AutoUpdateConfig    `yaml:"auto_update" json:"auto_update"`
-	Cache         cache.Config        `yaml:"cache" json:"cache"`
-	Network       NetworkConfig       `yaml:"network" json:"network"`
-	Session       SessionConfig       `yaml:"session" json:"session"`
-	MITM          MITMConfig          `yaml:"mitm" json:"mitm"`
-	Mesh          MeshConfig          `yaml:"mesh" json:"mesh"`
+	Server          ServerSettings         `yaml:"server" json:"server"`
+	Backends        []BackendConfig        `yaml:"backends" json:"backends"`
+	Routes          []RouteConfig          `yaml:"routes" json:"routes"`
+	Auth            AuthConfig             `yaml:"auth" json:"auth"`
+	RateLimit       RateLimitConfig        `yaml:"rate_limit" json:"rate_limit"`
+	AccessControl   AccessControlConfig    `yaml:"access_control" json:"access_control"`
+	DomainBlocklist domainblocklist.Config `yaml:"domain_blocklist" json:"domain_blocklist"`
+	AccessLog       AccessLogConfig        `yaml:"access_log" json:"access_log"`
+	Metrics         MetricsConfig          `yaml:"metrics" json:"metrics"`
+	Logging         logging.Config         `yaml:"logging" json:"logging"`
+	WebUI           WebUIConfig            `yaml:"web_ui" json:"web_ui"`
+	API             APIConfig              `yaml:"api" json:"api"`
+	HealthCheck     HealthCheckConfig      `yaml:"health_check" json:"health_check"`
+	AutoUpdate      AutoUpdateConfig       `yaml:"auto_update" json:"auto_update"`
+	Cache           cache.Config           `yaml:"cache" json:"cache"`
+	Network         NetworkConfig          `yaml:"network" json:"network"`
+	Session         SessionConfig          `yaml:"session" json:"session"`
+	MITM            MITMConfig             `yaml:"mitm" json:"mitm"`
+	Mesh            MeshConfig             `yaml:"mesh" json:"mesh"`
 }
 
 // MeshConfig configures the server's mesh coordinator API — the REST/WebSocket
@@ -589,6 +591,9 @@ func DefaultServerConfig() ServerConfig {
 
 // Validate validates the server configuration.
 func (c *ServerConfig) Validate() error {
+	if err := c.DomainBlocklist.Validate(); err != nil {
+		return err
+	}
 	if c.Server.HTTP.Listen == "" && c.Server.SOCKS5.Listen == "" {
 		return fmt.Errorf("at least one listener (HTTP or SOCKS5) must be configured")
 	}

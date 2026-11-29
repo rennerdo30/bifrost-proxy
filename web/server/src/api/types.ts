@@ -612,6 +612,11 @@ export interface AccessControlConfig {
   blacklist: string[]
 }
 
+export interface DomainBlocklistConfig {
+  enabled: boolean
+  allowlist?: string[]
+}
+
 // Network Configuration
 // Network-level tuning for outbound (backend) dials. Matches the server's
 // NetworkConfig (internal/config/network.go).
@@ -735,6 +740,7 @@ export interface ServerConfig {
   auth: AuthConfig
   rate_limit: RateLimitConfig
   access_control?: AccessControlConfig
+  domain_blocklist?: DomainBlocklistConfig
   access_log: AccessLogConfig
   metrics: MetricsConfig
   logging: LoggingConfig

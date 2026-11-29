@@ -8,8 +8,10 @@ interface AccessControlSectionProps {
 }
 
 export function AccessControlSection({ config, onChange }: AccessControlSectionProps) {
-  const hasWhitelist = config.whitelist.length > 0
-  const hasBlacklist = config.blacklist.length > 0
+  const whitelist = config.whitelist ?? []
+  const blacklist = config.blacklist ?? []
+  const hasWhitelist = whitelist.length > 0
+  const hasBlacklist = blacklist.length > 0
   const hasBothWarning = hasWhitelist && hasBlacklist
 
   return (
@@ -36,14 +38,14 @@ export function AccessControlSection({ config, onChange }: AccessControlSectionP
           <div className="flex items-center gap-2 mb-2">
             <h4 className="text-sm font-medium text-bifrost-text">IP Whitelist</h4>
             {hasWhitelist && (
-              <span className="badge badge-success text-xs">{config.whitelist.length} entries</span>
+              <span className="badge badge-success text-xs">{whitelist.length} entries</span>
             )}
           </div>
           <p className="text-xs text-bifrost-muted mb-3">
             Only allow connections from these IPs. Leave empty to allow all.
           </p>
           <ArrayInput
-            values={config.whitelist}
+            values={whitelist}
             onChange={(whitelist) => onChange({ ...config, whitelist })}
             placeholder="e.g., 192.168.1.0/24 or 10.0.0.1"
           />
@@ -53,14 +55,14 @@ export function AccessControlSection({ config, onChange }: AccessControlSectionP
           <div className="flex items-center gap-2 mb-2">
             <h4 className="text-sm font-medium text-bifrost-text">IP Blacklist</h4>
             {hasBlacklist && (
-              <span className="badge badge-error text-xs">{config.blacklist.length} entries</span>
+              <span className="badge badge-error text-xs">{blacklist.length} entries</span>
             )}
           </div>
           <p className="text-xs text-bifrost-muted mb-3">
             Block connections from these IPs.
           </p>
           <ArrayInput
-            values={config.blacklist}
+            values={blacklist}
             onChange={(blacklist) => onChange({ ...config, blacklist })}
             placeholder="e.g., 203.0.113.0/24 or 198.51.100.1"
           />

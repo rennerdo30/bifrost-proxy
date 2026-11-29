@@ -21,6 +21,7 @@ import (
 	"github.com/rennerdo30/bifrost-proxy/internal/backend"
 	"github.com/rennerdo30/bifrost-proxy/internal/cache"
 	"github.com/rennerdo30/bifrost-proxy/internal/config"
+	"github.com/rennerdo30/bifrost-proxy/internal/domainblocklist"
 	"github.com/rennerdo30/bifrost-proxy/internal/health"
 	"github.com/rennerdo30/bifrost-proxy/internal/logging"
 	"github.com/rennerdo30/bifrost-proxy/internal/metrics"
@@ -41,6 +42,8 @@ type Server struct {
 	rateLimiterIP    *ratelimit.KeyedLimiter
 	rateLimiterUser  *ratelimit.KeyedLimiter
 	accessController *accesscontrol.Controller
+	domainBlocklist  *domainblocklist.Filter
+	blocklistCancel  context.CancelFunc
 	bandwidthConfig  *ratelimit.BandwidthConfig
 	healthManager    *health.Manager
 	metrics          *metrics.Metrics
@@ -230,6 +233,10 @@ func New(cfg *config.ServerConfig) (*Server, error) {
 		cacheManager:     cacheManager,
 		cacheInterceptor: cacheInterceptor,
 		done:             make(chan struct{}),
+	}
+
+	if cfg.DomainBlocklist.Enabled {
+		srv.domainBlocklist = domainblocklist.New(cfg.DomainBlocklist.Allowlist)
 	}
 
 	if hcErr := srv.setupHealthChecks(cfg); hcErr != nil {
@@ -714,6 +721,17 @@ func (s *Server) Start(ctx context.Context) error {
 		s.startUpdater(ctx)
 	}
 
+	s.mu.Lock()
+	if s.running && s.domainBlocklist != nil {
+		refreshCtx, cancel := context.WithCancel(ctx)
+		s.blocklistCancel = cancel
+		s.wg.Go(func() {
+			defer cancel()
+			s.domainBlocklist.Run(refreshCtx)
+		})
+	}
+	s.mu.Unlock()
+
 	logging.Info("Bifrost server started")
 	return nil
 }
@@ -727,6 +745,9 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 	s.running = false
 	close(s.done)
+	if s.blocklistCancel != nil {
+		s.blocklistCancel()
+	}
 
 	// Close listeners under lock to prevent race between checking running
 	// flag and accepting new connections
@@ -874,6 +895,7 @@ func (s *Server) GetSanitizedConfig() interface{} {
 			"whitelist": s.config.AccessControl.Whitelist,
 			"blacklist": s.config.AccessControl.Blacklist,
 		},
+		"domain_blocklist": s.config.DomainBlocklist,
 		"metrics": map[string]interface{}{
 			"enabled": s.config.Metrics.Enabled,
 			"listen":  s.config.Metrics.Listen,
@@ -1156,6 +1178,7 @@ func (s *Server) httpHandlerConfig(bandwidthCfg *ratelimit.BandwidthConfig) prox
 		AuthRequired:      s.isAuthRequired(),
 		DialNetwork:       s.config.Network.AddressFamily(),
 		AccessCheck:       s.accessCheck,
+		BlockDomain:       s.domainBlocklist.Blocked,
 		RateLimitUser:     s.allowUser,
 		AccessLogger:      s.accessLogger,
 		Bandwidth:         bandwidthCfg,
@@ -1187,6 +1210,7 @@ func (s *Server) socks5HandlerConfig(bandwidthCfg *ratelimit.BandwidthConfig) pr
 		TunnelIdleTimeout:    s.config.Server.SOCKS5.TunnelIdleTimeout.Duration(),
 		DialNetwork:          s.config.Network.AddressFamily(),
 		AccessCheck:          s.accessCheck,
+		BlockDomain:          s.domainBlocklist.Blocked,
 		RateLimitUser:        s.allowUser,
 		AccessLogger:         s.accessLogger,
 		Bandwidth:            bandwidthCfg,
