@@ -16,6 +16,7 @@ proxy:
 # Settings for connecting to the upstream Bifrost server.
 server:
   address: "proxy.example.com:7080" # Address of the Bifrost server
+  # interface: "Wi-Fi"              # Optional outbound interface for this client
   protocol: http                    # Protocol to use (http or socks5)
   # username: "user"                # Authentication username (optional)
   # password: "pass"                # Authentication password (optional)

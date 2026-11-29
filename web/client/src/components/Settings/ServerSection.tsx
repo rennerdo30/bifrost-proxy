@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query'
+import { api } from '../../api/client'
+import { useStatus } from '../../hooks/useStatus'
 import {
   FormInput,
   FormNumber,
@@ -11,6 +14,34 @@ import { useSettings } from './SettingsContext'
 
 export function ServerSection({ disabled = false }: { disabled?: boolean }) {
   const { getValue, getNestedValue, updateField, updateNestedField } = useSettings()
+  const { data: network, isPending, isError } = useQuery({
+    queryKey: ['network-interfaces'],
+    queryFn: api.getNetworkInterfaces,
+    retry: false,
+    refetchOnWindowFocus: true,
+  })
+  const { data: status } = useStatus()
+  const address = getValue('server', 'address', '') as string
+  const interfaceName = getValue('server', 'interface', '') as string
+  const interfaces = network?.interfaces ?? []
+  const interfaceOptions = [
+    { value: '', label: 'Automatic (system routing)' },
+    ...interfaces.map(({ name, up, loopback }) => ({
+      value: name,
+      label: up ? (loopback ? `${name} (loopback)` : name) : `${name} (down)`,
+    })),
+  ]
+  if (interfaceName && !interfaces.some(iface => iface.name === interfaceName)) {
+    interfaceOptions.push({ value: interfaceName, label: `${interfaceName} (unavailable)` })
+  }
+  const interfaceError = status?.server_interface === interfaceName && status?.server_address === address
+    ? status.server_error
+    : undefined
+
+  let interfaceHelp = 'Choose the interface for connections from this client to the Bifrost server.'
+  if (isPending) interfaceHelp = 'Loading network interfaces…'
+  else if (isError) interfaceHelp = 'Could not load network interfaces.'
+  else if (!network?.supported) interfaceHelp = 'This client platform does not support selecting a network interface.'
 
   return (
     <ConfigSection
@@ -18,15 +49,24 @@ export function ServerSection({ disabled = false }: { disabled?: boolean }) {
       title="Bifrost Server"
       icon={<ServerIcon />}
       description="Connect to your Bifrost server to route traffic securely"
-      restartRequired
     >
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <FormInput
           label="Server Address"
           description="Your Bifrost server address and port"
           placeholder="bifrost.example.com:8080"
-          value={getValue('server', 'address', '') as string}
+          value={address}
           onChange={(v) => updateField('server', 'address', v)}
+        />
+        <FormSelect
+          label="Network Interface"
+          description={interfaceHelp}
+          value={interfaceName}
+          onChange={(value) => updateField('server', 'interface', value)}
+          options={interfaceOptions}
+          error={interfaceError}
+          disabled={disabled || (!network?.supported && !interfaceName)}
+          className="w-full"
         />
         <FormSelect
           label="Connection Protocol"
@@ -70,7 +110,12 @@ export function ServerSection({ disabled = false }: { disabled?: boolean }) {
       </div>
 
       <div className="mt-4 border-t border-bifrost-border pt-4">
-        <h4 className="text-sm font-medium text-bifrost-text mb-3">Health Check</h4>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <h4 className="text-sm font-medium text-bifrost-text">Health Check</h4>
+          <span className="rounded bg-bifrost-warning/20 px-2 py-0.5 text-[10px] font-semibold uppercase text-bifrost-warning">
+            Restart Required
+          </span>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormSelect
             label="Type"

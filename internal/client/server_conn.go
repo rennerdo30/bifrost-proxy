@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"github.com/rennerdo30/bifrost-proxy/internal/util"
 )
 
 // SOCKS5 wire constants (RFC 1928) used when talking to the server as a
@@ -40,6 +42,7 @@ type ServerConnection struct {
 // ServerConnectionConfig holds server connection configuration.
 type ServerConnectionConfig struct {
 	Address    string
+	Interface  string
 	Protocol   string // http, socks5
 	Username   string
 	Password   string
@@ -71,10 +74,7 @@ func NewServerConnection(cfg ServerConnectionConfig) *ServerConnection {
 
 	return &ServerConnection{
 		config: cfg,
-		dialer: &net.Dialer{
-			Timeout:   cfg.Timeout,
-			KeepAlive: 30 * time.Second,
-		},
+		dialer: serverDialer(cfg),
 	}
 }
 
@@ -88,9 +88,14 @@ func (s *ServerConnection) Reconfigure(cfg ServerConnectionConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.config = cfg
-	s.dialer = &net.Dialer{
+	s.dialer = serverDialer(cfg)
+}
+
+func serverDialer(cfg ServerConnectionConfig) *net.Dialer {
+	return &net.Dialer{
 		Timeout:   cfg.Timeout,
 		KeepAlive: 30 * time.Second,
+		Control:   util.BindNetworkInterface(cfg.Interface),
 	}
 }
 
@@ -350,11 +355,19 @@ func (s *ServerConnection) socks5Connect(conn net.Conn, target string) error {
 
 // IsConnected checks if the server is reachable.
 func (s *ServerConnection) IsConnected(ctx context.Context) bool {
+	_, err := s.probe(ctx)
+	return err == nil
+}
+
+func (s *ServerConnection) probe(ctx context.Context) (ServerConnectionConfig, error) {
 	cfg, dialer := s.snapshot()
+	if cfg.Address == "" {
+		return cfg, fmt.Errorf("no upstream server configured")
+	}
 	conn, err := dialer.DialContext(ctx, "tcp", cfg.Address)
 	if err != nil {
-		return false
+		return cfg, err
 	}
 	conn.Close()
-	return true
+	return cfg, nil
 }

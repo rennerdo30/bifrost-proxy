@@ -213,6 +213,7 @@ export interface TLSConfig {
 
 export interface ServerConnection {
   address: string
+  interface?: string
   protocol: string
   tls?: TLSConfig
   username?: string
@@ -412,6 +413,10 @@ export const api = {
   getHealth: () => fetchJSON<{ status: string }>('/health'),
   getVersion: () => fetchJSON<VersionInfo>('/version'),
   getStatus: () => fetchJSON<StatusResponse>('/status'),
+  getNetworkInterfaces: () => fetchJSON<{
+    supported: boolean
+    interfaces: { name: string; up: boolean; loopback: boolean }[]
+  }>('/network/interfaces'),
 
   // Debug/Traffic
   getEntries: (count = 50) => fetchJSON<DebugEntry[]>(`/debug/entries/last/${count}`),

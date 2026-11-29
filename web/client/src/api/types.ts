@@ -11,6 +11,8 @@ export interface StatusResponse {
   version: string
   server_connected: boolean
   server_address?: string
+  server_interface?: string
+  server_error?: string
   http_proxy?: string
   socks5_proxy?: string
   vpn_enabled: boolean
