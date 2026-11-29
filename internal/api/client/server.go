@@ -855,16 +855,16 @@ func (a *API) handleSaveRoute(w http.ResponseWriter, r *http.Request) {
 // Route update errors can also come from the config updater after another
 // request changes the routing table between route lookup and the update.
 var (
-	ErrRouteNotFound = errors.New("Route not found")
-	ErrRouteConflict = errors.New("Route with this name already exists")
+	ErrRouteNotFound = errors.New("route not found")
+	ErrRouteConflict = errors.New("route with this name already exists")
 )
 
 func (a *API) writeRouteUpdateError(w http.ResponseWriter, err error, name string) {
 	switch {
 	case errors.Is(err, ErrRouteNotFound):
-		a.writeJSON(w, http.StatusNotFound, map[string]string{"error": ErrRouteNotFound.Error(), "route": name})
+		a.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Route not found", "route": name})
 	case errors.Is(err, ErrRouteConflict):
-		a.writeJSON(w, http.StatusConflict, map[string]string{"error": ErrRouteConflict.Error(), "route": name})
+		a.writeJSON(w, http.StatusConflict, map[string]string{"error": "Route with this name already exists", "route": name})
 	default:
 		a.writeJSON(w, http.StatusInternalServerError, map[string]string{
 			"error": "Failed to update config", "message": err.Error(),
@@ -896,10 +896,7 @@ func (a *API) handleRemoveRoute(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !found {
-			a.writeJSON(w, http.StatusNotFound, map[string]interface{}{
-				"error": "Route not found",
-				"route": name,
-			})
+			a.writeRouteUpdateError(w, ErrRouteNotFound, name)
 			return
 		}
 	}
