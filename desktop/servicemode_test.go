@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -80,6 +81,14 @@ func (f *fakeService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		if len(f.cfg.API.AllowedConfigUpdates) > 0 {
+			for key := range u {
+				if !slices.Contains(f.cfg.API.AllowedConfigUpdates, key) {
+					http.Error(w, "config update is restricted", http.StatusBadRequest)
+					return
+				}
+			}
 		}
 		f.updates = append(f.updates, u)
 		if raw, ok := u["servers"]; ok {
@@ -288,5 +297,90 @@ func TestWaitForTimesOut(t *testing.T) {
 	}
 	if err := waitFor(time.Second, func() (bool, error) { return false, os.ErrClosed }); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("waitFor() = %v, want the condition's error", err)
+	}
+}
+
+// TestServiceModeProxySettingsOmitUnchangedListeners covers the upstream
+// address form in service mode: the installed service refuses the "proxy"
+// key, so it may only be sent when the listener ports really changed.
+func TestServiceModeProxySettingsOmitUnchangedListeners(t *testing.T) {
+	a, fake := newServiceModeApp(t, false)
+	if err := a.Connect(); err != nil {
+		t.Fatalf("Connect() error = %v", err)
+	}
+
+	ps, err := a.GetProxySettings()
+	if err != nil {
+		t.Fatalf("GetProxySettings() error = %v", err)
+	}
+	ps.ServerAddress = "other.example:7080"
+	if err := a.UpdateProxySettings(ps); err != nil {
+		t.Fatalf("UpdateProxySettings() error = %v", err)
+	}
+	if len(fake.updates) != 1 {
+		t.Fatalf("sent %d config updates, want 1", len(fake.updates))
+	}
+	if _, ok := fake.updates[0]["proxy"]; ok {
+		t.Fatal("an upstream-only edit must not send the proxy listeners")
+	}
+	if _, ok := fake.updates[0]["server"]; !ok {
+		t.Fatal("the upstream edit did not carry the server")
+	}
+
+	ps.HTTPProxyPort += 2
+	if err := a.UpdateProxySettings(ps); err != nil {
+		t.Fatalf("UpdateProxySettings() error = %v", err)
+	}
+	if _, ok := fake.updates[1]["proxy"]; !ok {
+		t.Fatal("a port change must send the proxy listeners")
+	}
+}
+
+func TestServiceModeRestrictedProxySettings(t *testing.T) {
+	a, fake := newServiceModeApp(t, false)
+	fake.cfg.API.AllowedConfigUpdates = []string{"server"}
+	fake.cfg.Proxy.HTTP.Listen = "0.0.0.0:7380"
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := a.GetProxySettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !settings.PortsReadOnly {
+		t.Fatal("the service's allowlist should make listeners read-only")
+	}
+
+	settings.ServerAddress = "other.example:7080"
+	if err := a.UpdateProxySettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.clientCfg.Proxy.HTTP.Listen; got != "0.0.0.0:7380" {
+		t.Fatalf("upstream edit changed HTTP listener to %q", got)
+	}
+	settings.HTTPProxyPort += 2
+	if err := a.UpdateProxySettings(settings); err == nil {
+		t.Fatal("listener edit should be rejected")
+	}
+	if got := a.clientCfg.Proxy.HTTP.Listen; got != "0.0.0.0:7380" {
+		t.Fatalf("rejected update changed local HTTP listener to %q", got)
+	}
+}
+
+func TestServiceModeStoppedStatusReportsUpstream(t *testing.T) {
+	a, _ := newServiceModeApp(t, false)
+	if err := a.Connect(); err != nil {
+		t.Fatalf("Connect() error = %v", err)
+	}
+	// Loads the service's config into the GUI's view.
+	if _, err := a.GetProxySettings(); err != nil {
+		t.Fatalf("GetProxySettings() error = %v", err)
+	}
+	if err := a.Disconnect(); err != nil {
+		t.Fatalf("Disconnect() error = %v", err)
+	}
+	st, _ := a.GetStatus()
+	if st.Status != "stopped" || st.ServerAddress != "upstream.example:7080" {
+		t.Fatalf("stopped status = %+v, want the last known upstream", st)
 	}
 }

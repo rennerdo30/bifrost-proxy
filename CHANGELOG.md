@@ -447,6 +447,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `device.GenerateRandomMAC`, which the production paths already used
 
 ### Fixed
+- Server dashboard prompts for an API credential when required and makes
+  sign-in and confirmation dialogs keyboard accessible
+- Client dashboard explains file-only settings, displays live VPN status and
+  request errors, and saves route edits in one request
+- Quick Access shows the configured server when stopped, honours the client
+  service's port policy, keeps the form available after a failed save, and
+  displays its controls in English or German
 - **A proxied WebSocket is no longer torn down every `read_timeout` seconds.**
   After a `101 Switching Protocols` the connection becomes an opaque tunnel, so
   it must leave request/response deadline accounting behind — the `CONNECT` path

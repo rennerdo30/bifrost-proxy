@@ -11,7 +11,7 @@ import { MeshIcon } from '../icons'
 import { useSettings } from './SettingsContext'
 import type { MeshDeviceConfig, MeshDiscoveryConfig, STUNConfig, MeshConnectionConfig, MeshSecurityConfig } from '../../api/client'
 
-export function MeshSection() {
+export function MeshSection({ disabled = false }: { disabled?: boolean }) {
   const { getValue, updateField } = useSettings()
 
   const meshDevice = getValue('mesh', 'device', {}) as MeshDeviceConfig
@@ -22,6 +22,7 @@ export function MeshSection() {
 
   return (
     <ConfigSection
+      disabled={disabled}
       title="Mesh Networking"
       icon={<MeshIcon />}
       description="P2P mesh network settings (Advanced)"

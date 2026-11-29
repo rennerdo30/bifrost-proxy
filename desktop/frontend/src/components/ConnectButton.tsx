@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { ConnectionStatus } from '../hooks/useClient';
 
 interface ConnectButtonProps {
@@ -12,13 +13,15 @@ export function ConnectButton({ status, loading, onConnect, onDisconnect }: Conn
   // A running client whose upstream is unreachable can only be disconnected;
   // offering "Connect" here was a no-op on the already-running client.
   const isUnreachable = status === 'unreachable';
+  const isDirect = status === 'direct';
+  const isRunning = isConnected || isDirect || isUnreachable;
   const isConnecting = status === 'connecting' || loading;
   const isError = status === 'error';
   const isOffline = status === 'offline';
 
   const handleClick = () => {
     if (isConnecting || isOffline) return;
-    if (isConnected || isUnreachable) {
+    if (isRunning) {
       onDisconnect();
     } else {
       onConnect();
@@ -26,7 +29,7 @@ export function ConnectButton({ status, loading, onConnect, onDisconnect }: Conn
   };
 
   const getButtonClasses = () => {
-    const base = 'connect-button w-36 h-36 rounded-full flex items-center justify-center transition-all duration-300 focus:outline-none';
+    const base = 'connect-button w-36 h-36 rounded-full flex items-center justify-center transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-bifrost-accent';
 
     if (isOffline) {
       return `${base} bg-gray-600 cursor-not-allowed opacity-50`;
@@ -34,7 +37,7 @@ export function ConnectButton({ status, loading, onConnect, onDisconnect }: Conn
     if (isConnecting) {
       return `${base} bg-bifrost-warning cursor-wait`;
     }
-    if (isConnected) {
+    if (isConnected || isDirect) {
       return `${base} connected bg-bifrost-success hover:bg-green-600 cursor-pointer`;
     }
     if (isUnreachable) {
@@ -56,7 +59,7 @@ export function ConnectButton({ status, loading, onConnect, onDisconnect }: Conn
       );
     }
 
-    if (isConnected) {
+    if (isConnected || isDirect) {
       // Power/shield icon for connected state
       return (
         <svg className="w-16 h-16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -74,12 +77,13 @@ export function ConnectButton({ status, loading, onConnect, onDisconnect }: Conn
   };
 
   const getLabel = () => {
-    if (isOffline) return 'Offline';
-    if (isConnecting) return 'Connecting...';
-    if (isConnected) return 'Connected';
-    if (isUnreachable) return 'Server unreachable — click to disconnect';
-    if (isError) return 'Retry';
-    return 'Connect';
+    if (isOffline) return t("Offline");
+    if (isConnecting) return isRunning ? t("Disconnecting…") : t("Connecting…");
+    if (isDirect) return t("Direct connections enabled");
+    if (isConnected || isDirect) return t("Connected");
+    if (isUnreachable) return t("Server unreachable");
+    if (isError) return t("Retry");
+    return t("Connect");
   };
 
   return (
@@ -88,12 +92,12 @@ export function ConnectButton({ status, loading, onConnect, onDisconnect }: Conn
         onClick={handleClick}
         disabled={isConnecting || isOffline}
         className={getButtonClasses()}
-        aria-label={getLabel()}
+        aria-label={isRunning && !isConnecting ? t("Disconnect") : getLabel()}
       >
         <span className="text-white">{getIcon()}</span>
       </button>
-      <span className={`text-lg font-medium ${isConnecting ? 'status-connecting' : ''} ${
-        isConnected ? 'text-bifrost-success' :
+      <span role="status" className={`text-center text-lg font-medium ${isConnecting ? 'status-connecting' : ''} ${
+        (isConnected || isDirect) ? 'text-bifrost-success' :
         isUnreachable ? 'text-bifrost-warning' :
         isError ? 'text-bifrost-error' :
         isOffline ? 'text-gray-500' :

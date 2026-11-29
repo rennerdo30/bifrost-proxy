@@ -9,11 +9,12 @@ import {
 import { ServerIcon } from '../icons'
 import { useSettings } from './SettingsContext'
 
-export function ServerSection() {
+export function ServerSection({ disabled = false }: { disabled?: boolean }) {
   const { getValue, getNestedValue, updateField, updateNestedField } = useSettings()
 
   return (
     <ConfigSection
+      disabled={disabled}
       title="Bifrost Server"
       icon={<ServerIcon />}
       description="Connect to your Bifrost server to route traffic securely"

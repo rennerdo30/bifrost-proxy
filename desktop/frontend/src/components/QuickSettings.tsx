@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { t } from '../i18n';
+import { useId, useState } from 'react';
 import { QuickSettings as QuickSettingsType, ProxySettings } from '../hooks/useClient';
 import { validateServerAddress } from '../utils/status';
 
 interface QuickSettingsProps {
   settings: QuickSettingsType | null;
   proxySettings: ProxySettings | null;
+  serviceStopped: boolean;
   onUpdate: (settings: Partial<QuickSettingsType>) => void;
-  onUpdateProxy: (settings: Partial<ProxySettings>) => void;
+  onUpdateProxy: (settings: Partial<ProxySettings>) => Promise<boolean>;
   onRestart: () => void;
   vpnEnabled: boolean;
   onToggleVPN: (enabled: boolean) => void;
@@ -64,7 +66,7 @@ function ToggleSwitch({ enabled, onChange, label, description, loading, disabled
         className={`toggle ${enabled ? 'bg-bifrost-accent' : 'bg-bifrost-border'} ${isDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}
         role="switch"
         aria-checked={enabled}
-        aria-label={`Toggle ${label}`}
+        aria-label={label}
         aria-busy={loading}
       >
         <span
@@ -85,7 +87,7 @@ interface CollapsibleSectionProps {
 
 function CollapsibleSection({ title, defaultOpen = false, restartRequired, children }: CollapsibleSectionProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
-  const sectionId = `section-${title.toLowerCase().replace(/\s+/g, '-')}`;
+  const sectionId = useId();
 
   return (
     <div className="border-t border-bifrost-border/50 pt-2 first:border-t-0 first:pt-0">
@@ -94,13 +96,12 @@ function CollapsibleSection({ title, defaultOpen = false, restartRequired, child
         className="w-full flex items-center justify-between py-2 text-left"
         aria-expanded={isOpen}
         aria-controls={sectionId}
-        aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${title} section`}
       >
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium text-bifrost-text">{title}</span>
           {restartRequired && (
             <span className="px-1.5 py-0.5 text-[10px] font-medium bg-bifrost-warning/20 text-bifrost-warning rounded">
-              Restart
+              {t("Restart required")}
             </span>
           )}
         </div>
@@ -122,6 +123,7 @@ function CollapsibleSection({ title, defaultOpen = false, restartRequired, child
 export function QuickSettings({
   settings,
   proxySettings,
+  serviceStopped,
   onUpdate,
   onUpdateProxy,
   onRestart,
@@ -130,7 +132,9 @@ export function QuickSettings({
   restarting,
   vpnToggling,
 }: QuickSettingsProps) {
-  const [pendingProxyChanges, setPendingProxyChanges] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [portError, setPortError] = useState<string | null>(null);
   const [localProxy, setLocalProxy] = useState<Partial<ProxySettings>>({});
   const [addressError, setAddressError] = useState<string | null>(null);
 
@@ -156,74 +160,91 @@ export function QuickSettings({
 
   const handleProxyChange = (field: keyof ProxySettings, value: string | number) => {
     setLocalProxy(prev => ({ ...prev, [field]: value }));
-    setPendingProxyChanges(true);
+    setSaved(false);
+    setPortError(null);
     // Clear address error when user starts typing
     if (field === 'server_address') {
       setAddressError(null);
     }
   };
 
-  const saveProxySettings = () => {
-    // Validate server address if it was changed
-    if (localProxy.server_address !== undefined) {
-      const error = validateServerAddress(localProxy.server_address);
+  const currentProxy = { ...proxySettings, ...localProxy };
+  const pendingProxyChanges = Object.keys(localProxy).length > 0;
+  const inputsDisabled = !proxySettings || saving || restarting || serviceStopped;
+  const portsReadOnly = proxySettings?.ports_read_only === true;
+
+  const saveProxySettings = async () => {
+    if (inputsDisabled || !pendingProxyChanges) return;
+    const changes = { ...localProxy };
+    if (changes.server_address !== undefined) {
+      changes.server_address = changes.server_address.trim();
+      const error = changes.server_address ? validateServerAddress(changes.server_address) : null;
       if (error) {
         setAddressError(error);
         return;
       }
     }
-    onUpdateProxy(localProxy);
-    setPendingProxyChanges(false);
-    setLocalProxy({});
-    setAddressError(null);
+    if (changes.http_proxy_port !== undefined || changes.socks5_proxy_port !== undefined) {
+      const ports = [changes.http_proxy_port, changes.socks5_proxy_port];
+      if (ports.some(port => port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535))) {
+        setPortError(t("Enter a port from 1 to 65535."));
+        return;
+      }
+      if (currentProxy.http_proxy_port && currentProxy.http_proxy_port === currentProxy.socks5_proxy_port) {
+        setPortError(t("Use different ports for HTTP and SOCKS5."));
+        return;
+      }
+    }
+    setSaving(true);
+    if (await onUpdateProxy(changes)) {
+      setLocalProxy({});
+      setSaved(true);
+    }
+    setSaving(false);
   };
-
-  const currentProxy = { ...proxySettings, ...localProxy } as ProxySettings;
 
   return (
     <div className="card space-y-1">
-      <h3 className="text-sm font-semibold text-bifrost-text mb-3">Quick Settings</h3>
+      <h3 className="text-sm font-semibold text-bifrost-text mb-3">{t("Quick Settings")}</h3>
 
       <ToggleSwitch
         enabled={vpnEnabled}
         onChange={onToggleVPN}
-        label="VPN Mode"
-        description="Route all traffic through VPN"
+        label={t("VPN Mode")}
+        description={t("Route all traffic through VPN")}
         loading={vpnToggling}
+        disabled={serviceStopped}
       />
 
       <ToggleSwitch
         enabled={settings.auto_connect}
         onChange={(enabled) => onUpdate({ auto_connect: enabled })}
-        label="Auto-connect"
-        description="Connect on startup"
+        label={t("Auto-connect")}
+        description={t("Connect on startup")}
       />
 
       <ToggleSwitch
         enabled={settings.start_minimized}
         onChange={(enabled) => onUpdate({ start_minimized: enabled })}
-        label="Start minimized"
-        description="Open the window hidden on launch"
+        label={t("Start minimized")}
+        description={t("Open the window hidden on launch")}
       />
 
-      {/* The Notifications toggle was removed: the desktop app has no
-          notifier, so the switch saved a preference nothing read — a control
-          that does nothing is worse than no control. */}
-
       {/* Bifrost Server Configuration */}
-      <CollapsibleSection title="Bifrost Server" defaultOpen={true} restartRequired>
+      <CollapsibleSection title={t("Bifrost Server")} defaultOpen={true} restartRequired>
         <div className="space-y-3 pt-2">
           <p className="text-xs text-bifrost-text-muted">
-            Connect to your Bifrost server to route traffic securely.
+            {t("Leave the address blank to use direct connections.")}
           </p>
 
           {/* Server Address */}
           <div>
             <label htmlFor="server-address" className="block text-xs font-medium text-bifrost-text-muted mb-1">
-              Server Address
+              {t("Server Address")}
             </label>
             <input
               id="server-address"
+              disabled={inputsDisabled}
               type="text"
               value={currentProxy?.server_address || ''}
               onChange={(e) => handleProxyChange('server_address', e.target.value)}
@@ -235,7 +256,7 @@ export function QuickSettings({
               aria-describedby={addressError ? 'server-address-error' : undefined}
             />
             {addressError && (
-              <p id="server-address-error" className="text-xs text-bifrost-error mt-1">
+              <p id="server-address-error" role="alert" className="text-xs text-bifrost-error mt-1">
                 {addressError}
               </p>
             )}
@@ -244,10 +265,11 @@ export function QuickSettings({
           {/* Protocol */}
           <div>
             <label htmlFor="server-protocol" className="block text-xs font-medium text-bifrost-text-muted mb-1">
-              Connection Protocol
+              {t("Connection Protocol")}
             </label>
             <select
               id="server-protocol"
+              disabled={inputsDisabled}
               value={currentProxy?.server_protocol || 'http'}
               onChange={(e) => handleProxyChange('server_protocol', e.target.value)}
               className="w-full px-3 py-1.5 text-sm bg-bifrost-bg border border-bifrost-border rounded-md text-bifrost-text focus:outline-none focus:ring-1 focus:ring-bifrost-accent focus:border-bifrost-accent"
@@ -260,22 +282,26 @@ export function QuickSettings({
       </CollapsibleSection>
 
       {/* Local Proxy Ports */}
-      <CollapsibleSection title="Local Proxy Ports" restartRequired>
+      <CollapsibleSection title={t("Local Proxy Ports")} restartRequired>
         <div className="space-y-3 pt-2">
           <p className="text-xs text-bifrost-text-muted">
-            Local ports that apps on this device connect to.
+            {portsReadOnly
+              ? t("Edit the client configuration file as an administrator to change service ports.")
+              : t("Local ports that apps on this device connect to.")}
           </p>
 
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label htmlFor="http-proxy-port" className="block text-xs font-medium text-bifrost-text-muted mb-1">
-                HTTP Port
+                {t("HTTP Port")}
               </label>
               <input
                 id="http-proxy-port"
+                disabled={inputsDisabled || portsReadOnly}
+                aria-describedby={portError ? 'proxy-port-error' : undefined}
                 type="number"
-                value={currentProxy?.http_proxy_port || 3128}
-                onChange={(e) => handleProxyChange('http_proxy_port', parseInt(e.target.value) || 3128)}
+                value={currentProxy.http_proxy_port || ''}
+                onChange={(e) => handleProxyChange('http_proxy_port', Number(e.target.value))}
                 min={1}
                 max={65535}
                 className="w-full px-3 py-1.5 text-sm bg-bifrost-bg border border-bifrost-border rounded-md text-bifrost-text focus:outline-none focus:ring-1 focus:ring-bifrost-accent focus:border-bifrost-accent"
@@ -283,13 +309,15 @@ export function QuickSettings({
             </div>
             <div>
               <label htmlFor="socks5-proxy-port" className="block text-xs font-medium text-bifrost-text-muted mb-1">
-                SOCKS5 Port
+                {t("SOCKS5 Port")}
               </label>
               <input
                 id="socks5-proxy-port"
+                disabled={inputsDisabled || portsReadOnly}
+                aria-describedby={portError ? 'proxy-port-error' : undefined}
                 type="number"
-                value={currentProxy?.socks5_proxy_port || 1081}
-                onChange={(e) => handleProxyChange('socks5_proxy_port', parseInt(e.target.value) || 1081)}
+                value={currentProxy.socks5_proxy_port || ''}
+                onChange={(e) => handleProxyChange('socks5_proxy_port', Number(e.target.value))}
                 min={1}
                 max={65535}
                 className="w-full px-3 py-1.5 text-sm bg-bifrost-bg border border-bifrost-border rounded-md text-bifrost-text focus:outline-none focus:ring-1 focus:ring-bifrost-accent focus:border-bifrost-accent"
@@ -297,29 +325,29 @@ export function QuickSettings({
             </div>
           </div>
 
-          {/* Save & Restart Buttons */}
-          <div className="flex gap-2 pt-2">
-            <button
-              onClick={saveProxySettings}
-              disabled={!pendingProxyChanges}
-              className={`flex-1 px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${
-                pendingProxyChanges
-                  ? 'bg-bifrost-accent text-white hover:bg-bifrost-accent/90'
-                  : 'bg-bifrost-border text-bifrost-text-muted cursor-not-allowed'
-              }`}
-            >
-              Save
-            </button>
-            <button
-              onClick={onRestart}
-              disabled={restarting}
-              className="flex-1 px-3 py-1.5 text-sm font-medium bg-bifrost-warning/20 text-bifrost-warning rounded-md hover:bg-bifrost-warning/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {restarting ? 'Restarting...' : 'Restart Client'}
-            </button>
-          </div>
+          {portError && <p id="proxy-port-error" className="text-xs text-bifrost-error" role="alert">{portError}</p>}
         </div>
       </CollapsibleSection>
+
+      <div className="flex gap-2 pt-3">
+        <button
+          type="button"
+          onClick={saveProxySettings}
+          disabled={!pendingProxyChanges || inputsDisabled}
+          className="flex-1 px-3 py-1.5 text-sm font-medium rounded-md bg-bifrost-accent text-white hover:bg-bifrost-accent/90 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {saving ? t("Saving…") : t("Save proxy settings")}
+        </button>
+        <button
+          type="button"
+          onClick={onRestart}
+          disabled={restarting || saving || pendingProxyChanges || serviceStopped}
+          className="flex-1 px-3 py-1.5 text-sm font-medium bg-bifrost-warning/20 text-bifrost-warning rounded-md hover:bg-bifrost-warning/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {restarting ? t("Restarting…") : t("Restart client")}
+        </button>
+      </div>
+      {saved && <p className="pt-1 text-xs text-bifrost-success" role="status">{t("Proxy settings saved.")}</p>}
     </div>
   );
 }

@@ -3996,3 +3996,73 @@ func TestAPI_HandleCacheClear_NilCacheManager(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.Contains(t, w.Body.String(), "cache not configured")
 }
+
+// ============================================================================
+// api.allowed_config_updates on the route endpoints
+// ============================================================================
+
+func TestAPI_RouteEndpoints_RoutesNotAllowed(t *testing.T) {
+	r := router.NewClientRouter()
+	r.LoadRoutes([]config.ClientRouteConfig{
+		{Name: "existing", Domains: []string{"*.test.com"}, Action: "server"},
+	})
+	cfg := &config.ClientConfig{}
+	cfg.API.AllowedConfigUpdates = []string{"servers", "server"}
+	updaterCalled := false
+	api := New(Config{
+		Router:        r,
+		ConfigGetter:  func() interface{} { return cfg },
+		ConfigUpdater: func(map[string]interface{}) error { updaterCalled = true; return nil },
+	})
+	handler := api.HandlerWithUI()
+
+	requests := []*http.Request{
+		httptest.NewRequest("POST", "/api/v1/routes", strings.NewReader(`{"name":"new","domains":["a.com"],"action":"direct"}`)),
+		httptest.NewRequest("PUT", "/api/v1/routes/existing", strings.NewReader(`{"name":"existing","domains":["b.com"],"action":"direct"}`)),
+		httptest.NewRequest("DELETE", "/api/v1/routes/existing", nil),
+	}
+	for _, req := range requests {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code, req.Method)
+		var resp map[string]interface{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Contains(t, resp["error"], `config key "routes" cannot be changed through the API here (api.allowed_config_updates)`)
+	}
+	assert.False(t, updaterCalled, "a locked key must be rejected before the updater runs")
+}
+
+func TestAPI_RouteEndpoints_RoutesAllowed(t *testing.T) {
+	for _, allowed := range [][]string{nil, {"servers", "server", "routes"}} {
+		cfg := &config.ClientConfig{}
+		cfg.API.AllowedConfigUpdates = allowed
+		api := New(Config{
+			ConfigGetter:  func() interface{} { return cfg },
+			ConfigUpdater: func(map[string]interface{}) error { return nil },
+		})
+		req := httptest.NewRequest("POST", "/api/v1/routes", strings.NewReader(`{"name":"new","domains":["a.com"],"action":"direct"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		w := httptest.NewRecorder()
+		api.HandlerWithUI().ServeHTTP(w, req)
+		assert.Equal(t, http.StatusCreated, w.Code, "allowlist %v", allowed)
+	}
+}
+
+func TestAPI_RouteEndpoints_NonClientConfigGetter(t *testing.T) {
+	// A getter that does not return *config.ClientConfig (tests, other
+	// embedders) must not block route edits.
+	api := New(Config{
+		ConfigGetter:  func() interface{} { return map[string]interface{}{} },
+		ConfigUpdater: func(map[string]interface{}) error { return nil },
+	})
+	req := httptest.NewRequest("POST", "/api/v1/routes", strings.NewReader(`{"name":"new","domains":["a.com"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	w := httptest.NewRecorder()
+	api.HandlerWithUI().ServeHTTP(w, req)
+	assert.Equal(t, http.StatusCreated, w.Code)
+}

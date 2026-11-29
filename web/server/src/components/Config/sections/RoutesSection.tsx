@@ -189,7 +189,7 @@ export function RoutesSection({ routes, availableBackends, onChange }: RoutesSec
       <ConfirmModal
         isOpen={deletingRouteIndex !== null}
         onClose={() => setDeletingRouteIndex(null)}
-        onConfirm={() => deletingRouteIndex !== null && handleDelete(deletingRouteIndex)}
+        onConfirm={() => { if (deletingRouteIndex !== null) return handleDelete(deletingRouteIndex) }}
         title="Delete Route"
         message={`Are you sure you want to delete "${deletingRouteIndex !== null ? getRouteName(deletingRouteIndex) : ''}"? This action cannot be undone.`}
         confirmLabel="Delete"

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useState, useEffect, useCallback } from 'react';
 import { Call } from '@wailsio/runtime';
 
@@ -52,6 +53,7 @@ export interface ProxySettings {
   server_protocol: string;
   http_proxy_port: number;
   socks5_proxy_port: number;
+  ports_read_only: boolean;
 }
 
 /**
@@ -70,7 +72,7 @@ export interface ProxySettings {
  */
 export type ClientMode = 'embedded' | 'service';
 
-export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected' | 'unreachable' | 'error' | 'offline';
+export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected' | 'direct' | 'unreachable' | 'error' | 'offline';
 
 // Running inside the Wails webview (WebView2 on Windows, WKWebView on macOS,
 // WebKitGTK on Linux) rather than in a plain browser during frontend dev.
@@ -126,6 +128,7 @@ const mockAPI = {
     server_address: 'demo.bifrost.io:8080',
     server_protocol: 'http',
     http_proxy_port: 3128,
+    ports_read_only: false,
     socks5_proxy_port: 1081,
   }),
   UpdateProxySettings: async (settings: ProxySettings) => { if (import.meta.env.DEV) console.log('Mock: UpdateProxySettings', settings); },
@@ -160,6 +163,7 @@ export function useClient() {
   const [proxySettings, setProxySettings] = useState<ProxySettings | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('offline');
   const [error, setError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [vpnToggling, setVpnToggling] = useState(false);
@@ -180,20 +184,24 @@ export function useClient() {
     try {
       const newStatus = await api.GetStatus();
       setStatus(newStatus);
-      setError(null);
+      setStatusError(null);
 
       // The button state follows the LOCAL client lifecycle; upstream
       // reachability refines a running client's state but never turns it
       // back into "disconnected" — a running client's action is Disconnect.
-      if (newStatus.status === 'stopped' || newStatus.status === 'not_initialized') {
+      if (newStatus.status === 'error') {
+        setConnectionStatus('error');
+      } else if (newStatus.status === 'stopped' || newStatus.status === 'not_initialized') {
         setConnectionStatus(newStatus.last_error ? 'error' : 'disconnected');
       } else if (newStatus.server_connected) {
         setConnectionStatus('connected');
+      } else if (!newStatus.server_address && !newStatus.last_error) {
+        setConnectionStatus('direct');
       } else {
         setConnectionStatus('unreachable');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to get status');
+      setStatusError(err instanceof Error ? err.message : t("Failed to get status"));
       setConnectionStatus('offline');
     }
   }, [api]);
@@ -205,12 +213,9 @@ export function useClient() {
       setServers(serverList);
     } catch (err) {
       if (import.meta.env.DEV) console.error('Failed to get servers:', err);
-      // Only set error on initial load (when servers is empty)
-      if (servers.length === 0) {
-        setError(err instanceof Error ? err.message : 'Failed to load servers');
-      }
+      setError(err instanceof Error ? err.message : t("Failed to load servers"));
     }
-  }, [api, servers.length]);
+  }, [api]);
 
   // Fetch settings
   const refreshSettings = useCallback(async () => {
@@ -219,12 +224,9 @@ export function useClient() {
       setSettings(quickSettings);
     } catch (err) {
       if (import.meta.env.DEV) console.error('Failed to get settings:', err);
-      // Only set error on initial load (when settings is null)
-      if (!settings) {
-        setError(err instanceof Error ? err.message : 'Failed to load settings');
-      }
+      setError(err instanceof Error ? err.message : t("Failed to load settings"));
     }
-  }, [api, settings]);
+  }, [api]);
 
   // Fetch proxy settings
   const refreshProxySettings = useCallback(async () => {
@@ -233,12 +235,9 @@ export function useClient() {
       setProxySettings(proxy);
     } catch (err) {
       if (import.meta.env.DEV) console.error('Failed to get proxy settings:', err);
-      // Only set error on initial load (when proxySettings is null)
-      if (!proxySettings) {
-        setError(err instanceof Error ? err.message : 'Failed to load proxy settings');
-      }
+      setError(err instanceof Error ? err.message : t("Failed to load proxy settings"));
     }
-  }, [api, proxySettings]);
+  }, [api]);
 
   // Connect to server
   const connect = useCallback(async () => {
@@ -248,13 +247,14 @@ export function useClient() {
     try {
       await api.Connect();
       await refreshStatus();
+      await refreshProxySettings();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Connection failed');
+      setError(err instanceof Error ? err.message : t("Connection failed"));
       setConnectionStatus('error');
     } finally {
       setLoading(false);
     }
-  }, [api, refreshStatus]);
+  }, [api, refreshStatus, refreshProxySettings]);
 
   // Disconnect from server
   const disconnect = useCallback(async () => {
@@ -264,7 +264,7 @@ export function useClient() {
       await api.Disconnect();
       await refreshStatus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Disconnect failed');
+      setError(err instanceof Error ? err.message : t("Disconnect failed"));
     } finally {
       setLoading(false);
     }
@@ -278,12 +278,13 @@ export function useClient() {
       await api.SelectServer(name);
       await refreshServers();
       await refreshSettings();
+      await refreshProxySettings();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Server selection failed');
+      setError(err instanceof Error ? err.message : t("Server selection failed"));
     } finally {
       setServerSwitching(false);
     }
-  }, [api, refreshServers, refreshSettings]);
+  }, [api, refreshServers, refreshSettings, refreshProxySettings]);
 
   // Add server
   const addServer = useCallback(async (server: ServerConfig) => {
@@ -292,7 +293,7 @@ export function useClient() {
       await api.AddServer(server);
       await refreshServers();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add server');
+      setError(err instanceof Error ? err.message : t("Failed to add server"));
       throw err;
     }
   }, [api, refreshServers]);
@@ -304,7 +305,7 @@ export function useClient() {
       await api.UpdateServer(originalName, server);
       await refreshServers();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update server');
+      setError(err instanceof Error ? err.message : t("Failed to update server"));
       throw err;
     }
   }, [api, refreshServers]);
@@ -317,7 +318,7 @@ export function useClient() {
       await refreshServers();
       await refreshSettings();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete server');
+      setError(err instanceof Error ? err.message : t("Failed to delete server"));
       throw err;
     }
   }, [api, refreshServers, refreshSettings]);
@@ -329,8 +330,7 @@ export function useClient() {
       await api.SetDefaultServer(name);
       await refreshServers();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to set default server');
-      throw err;
+      setError(err instanceof Error ? err.message : t("Failed to set default server"));
     }
   }, [api, refreshServers]);
 
@@ -343,20 +343,22 @@ export function useClient() {
       await api.UpdateQuickSettings(updated);
       setSettings(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Settings update failed');
+      setError(err instanceof Error ? err.message : t("Settings update failed"));
     }
   }, [api, settings]);
 
   // Update proxy settings
   const updateProxySettings = useCallback(async (newSettings: Partial<ProxySettings>) => {
-    if (!proxySettings) return;
+    if (!proxySettings) return false;
     setError(null); // Clear previous error on new operation
     const updated = { ...proxySettings, ...newSettings };
     try {
       await api.UpdateProxySettings(updated);
       setProxySettings(updated);
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Proxy settings update failed');
+      setError(err instanceof Error ? err.message : t("Proxy settings update failed"));
+      return false;
     }
   }, [api, proxySettings]);
 
@@ -371,7 +373,7 @@ export function useClient() {
       await refreshStatus();
       await refreshProxySettings();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Client restart failed');
+      setError(err instanceof Error ? err.message : t("Client restart failed"));
     } finally {
       setRestarting(false);
     }
@@ -389,7 +391,7 @@ export function useClient() {
       }
       await refreshStatus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'VPN toggle failed');
+      setError(err instanceof Error ? err.message : t("VPN toggle failed"));
     } finally {
       setVpnToggling(false);
     }
@@ -400,7 +402,7 @@ export function useClient() {
     try {
       await api.OpenWebDashboard();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to open dashboard');
+      setError(err instanceof Error ? err.message : t("Failed to open dashboard"));
     }
   }, [api]);
 
@@ -433,7 +435,7 @@ export function useClient() {
     settings,
     proxySettings,
     connectionStatus,
-    error,
+    error: error ?? statusError,
     loading,
     restarting,
     vpnToggling,
@@ -454,7 +456,7 @@ export function useClient() {
     quit,
     refreshStatus,
     refreshServers,
-    clearError: () => setError(null),
+    clearError: () => { setError(null); setStatusError(null); },
   };
 }
 

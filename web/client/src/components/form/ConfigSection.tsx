@@ -1,4 +1,4 @@
-import { useState, ReactNode } from 'react'
+import { useId, useState, ReactNode } from 'react'
 
 interface ConfigSectionProps {
   title: string
@@ -6,6 +6,7 @@ interface ConfigSectionProps {
   description?: string
   restartRequired?: boolean
   defaultOpen?: boolean
+  disabled?: boolean
   children: ReactNode
 }
 
@@ -15,9 +16,11 @@ export function ConfigSection({
   description,
   restartRequired = false,
   defaultOpen = true,
+  disabled = false,
   children,
 }: ConfigSectionProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen)
+  const contentId = useId()
 
   return (
     <section className="card">
@@ -27,6 +30,7 @@ export function ConfigSection({
         className="w-full flex items-center justify-between text-left"
         aria-label={isOpen ? `Collapse ${title} section` : `Expand ${title} section`}
         aria-expanded={isOpen}
+        aria-controls={contentId}
       >
         <div className="flex items-center gap-3">
           {icon && (
@@ -56,9 +60,9 @@ export function ConfigSection({
         </svg>
       </button>
       {isOpen && (
-        <div className="mt-4 pt-4 border-t border-bifrost-border/50">
+        <fieldset id={contentId} disabled={disabled} className="min-w-0 mt-4 pt-4 border-t border-bifrost-border/50">
           {children}
-        </div>
+        </fieldset>
       )}
     </section>
   )

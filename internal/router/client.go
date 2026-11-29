@@ -1,7 +1,10 @@
 package router
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
+	"sync"
 
 	"github.com/rennerdo30/bifrost-proxy/internal/config"
 	"github.com/rennerdo30/bifrost-proxy/internal/matcher"
@@ -27,6 +30,7 @@ type ClientRoute struct {
 
 // ClientRouter handles routing for the Bifrost client.
 type ClientRouter struct {
+	mu     sync.RWMutex
 	routes []*ClientRoute
 }
 
@@ -40,7 +44,7 @@ func (r *ClientRouter) LoadRoutes(routes []config.ClientRouteConfig) error {
 	if r == nil {
 		return nil
 	}
-	r.routes = nil
+	next := make([]*ClientRoute, 0, len(routes))
 
 	for i, routeCfg := range routes {
 		route := &ClientRoute{
@@ -64,12 +68,15 @@ func (r *ClientRouter) LoadRoutes(routes []config.ClientRouteConfig) error {
 			route.Priority = len(routes) - i
 		}
 
-		r.routes = append(r.routes, route)
+		next = append(next, route)
 	}
 
-	// Sort by priority
-	r.sortRoutes()
-
+	slices.SortStableFunc(next, func(a, b *ClientRoute) int {
+		return cmp.Compare(b.Priority, a.Priority)
+	})
+	r.mu.Lock()
+	r.routes = next
+	r.mu.Unlock()
 	return nil
 }
 
@@ -89,6 +96,8 @@ func (r *ClientRouter) MatchRoute(domain string) (*ClientRoute, ClientAction) {
 	if r == nil {
 		return nil, ActionServer
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	for _, route := range r.routes {
 		if route == nil || route.Matcher == nil {
 			continue
@@ -107,21 +116,7 @@ func (r *ClientRouter) Routes() []*ClientRoute {
 	if r == nil {
 		return nil
 	}
-	routes := make([]*ClientRoute, len(r.routes))
-	copy(routes, r.routes)
-	return routes
-}
-
-// sortRoutes sorts routes by priority (higher first).
-func (r *ClientRouter) sortRoutes() {
-	// Simple insertion sort - routes list is typically small
-	for i := 1; i < len(r.routes); i++ {
-		key := r.routes[i]
-		j := i - 1
-		for j >= 0 && r.routes[j].Priority < key.Priority {
-			r.routes[j+1] = r.routes[j]
-			j--
-		}
-		r.routes[j+1] = key
-	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.routes)
 }

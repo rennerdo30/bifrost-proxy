@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /**
  * Shared utility functions for status display
  */
@@ -34,13 +35,13 @@ export function getStatusColor(status: ServerStatus | string): string {
 export function getStatusLabel(status: ServerStatus | string): string {
   switch (status) {
     case 'connected':
-      return 'Connected'
+      return t("Connected")
     case 'disconnected':
-      return 'Unreachable'
+      return t("Unreachable")
     case 'available':
-      return 'Available'
+      return t("Available")
     default:
-      return 'Unknown'
+      return t("Unknown")
   }
 }
 
@@ -49,24 +50,17 @@ export function getStatusLabel(status: ServerStatus | string): string {
  */
 export function validateServerAddress(address: string): string | null {
   if (!address.trim()) {
-    return 'Server address is required'
+    return t("Server address is required")
   }
 
-  // Check for host:port format
-  const parts = address.split(':')
-  if (parts.length !== 2) {
-    return 'Address must be in host:port format (e.g., example.com:8080)'
+  const match = /^(?:\[[^\]\s]+\]|[^\s:/?#@]+):([0-9]+)$/.exec(address.trim())
+  if (!match) {
+    return t("Enter an address such as example.com:7080 or [::1]:7080.")
   }
 
-  const [host, port] = parts
-
-  if (!host.trim()) {
-    return 'Host cannot be empty'
-  }
-
-  const portNum = parseInt(port, 10)
-  if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
-    return 'Port must be between 1 and 65535'
+  const port = Number(match[1])
+  if (port < 1 || port > 65535) {
+    return t("Port must be between 1 and 65535")
   }
 
   return null

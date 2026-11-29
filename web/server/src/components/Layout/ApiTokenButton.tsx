@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Modal } from '../Config/Modal'
 import {
   APIError,
+  OPEN_SIGN_IN_EVENT,
   UNAUTHORIZED_EVENT,
+  type UnauthorizedEventDetail,
   clearApiToken,
   getApiToken,
   hasSession,
@@ -29,21 +31,59 @@ export function ApiTokenButton() {
     // Never pre-fill: with a session there is no token to show, and echoing a
     // stored one back into the DOM serves no purpose.
     setValue('')
+    setShow(false)
     setError(null)
     setIsOpen(true)
   }
 
-  // A rejected credential (expired session, rotated token) opens this dialog
-  // instead of leaving every page showing an unactionable error.
+  // A rejected credential (expired session, rotated token) or a first visit to
+  // a token-protected server opens this dialog instead of leaving every page
+  // showing an unactionable error. Background polling keeps hitting 401 while
+  // the dialog is open, so a repeat must not wipe what is being typed, and
+  // once the operator dismisses the prompt it stays dismissed — the error
+  // states offer "Sign in" to bring it back.
+  const isOpenRef = useRef(false)
+  const dismissedRef = useRef(false)
   useEffect(() => {
-    const handler = () => {
+    isOpenRef.current = isOpen
+  }, [isOpen])
+
+  useEffect(() => {
+    const onUnauthorized = (event: Event) => {
+      if (isOpenRef.current || dismissedRef.current) return
+      const { hadCredential } = (event as CustomEvent<UnauthorizedEventDetail>).detail ?? {
+        hadCredential: false,
+      }
       setValue('')
-      setError('Your session is no longer valid. Sign in again with the API token.')
+      setShow(false)
+      setError(
+        hadCredential
+          ? 'Your session is no longer valid. Sign in again with the API token.'
+          : 'This server requires an API token. Sign in to load the dashboard.'
+      )
       setIsOpen(true)
     }
-    window.addEventListener(UNAUTHORIZED_EVENT, handler)
-    return () => window.removeEventListener(UNAUTHORIZED_EVENT, handler)
+    const onOpenRequest = () => {
+      if (isOpenRef.current) return
+      setValue('')
+      setShow(false)
+      setError(null)
+      setIsOpen(true)
+    }
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    window.addEventListener(OPEN_SIGN_IN_EVENT, onOpenRequest)
+    return () => {
+      window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+      window.removeEventListener(OPEN_SIGN_IN_EVENT, onOpenRequest)
+    }
   }, [])
+
+  const close = () => {
+    dismissedRef.current = true
+    setValue('')
+    setShow(false)
+    setIsOpen(false)
+  }
 
   const save = async () => {
     const trimmed = value.trim()
@@ -88,6 +128,7 @@ export function ApiTokenButton() {
   return (
     <>
       <button
+        type="button"
         onClick={open}
         className="btn btn-ghost"
         title={
@@ -117,10 +158,11 @@ export function ApiTokenButton() {
 
       <Modal
         isOpen={isOpen}
-        onClose={() => setIsOpen(false)}
+        onClose={close}
         title="API Credential"
         onSave={save}
-        saveLabel={busy ? 'Signing in…' : 'Sign in'}
+        saveLabel="Sign in"
+        savingLabel="Signing in…"
         isSaving={busy}
         size="md"
       >
@@ -128,8 +170,9 @@ export function ApiTokenButton() {
           <p className="text-sm text-bifrost-text">
             When the server is configured with an API token (<code className="font-mono">api.token</code>),
             the dashboard must authenticate before it can load data. Paste the
-            token below; it is exchanged for a session and{' '}
-            <strong>not kept in this browser</strong>.
+            token below. If the server has a session store, the dashboard
+            exchanges the token for a session cookie. Otherwise, this browser
+            stores the token and sends it with API requests.
           </p>
 
           {sessionActive && (
@@ -164,6 +207,8 @@ export function ApiTokenButton() {
                 onChange={(e) => setValue(e.target.value)}
                 placeholder="Paste API token"
                 autoComplete="off"
+                spellCheck={false}
+                aria-describedby="api-token-help"
                 className="input pr-10"
               />
               <button
@@ -184,12 +229,12 @@ export function ApiTokenButton() {
                 )}
               </button>
             </div>
-            <p className="text-xs text-bifrost-muted mt-1">
+            <p id="api-token-help" className="text-xs text-bifrost-muted mt-1">
               The token is sent once to <code className="font-mono">/api/v1/login</code>.
             </p>
           </div>
           {authenticated && (
-            <button onClick={signOut} disabled={busy} className="btn btn-secondary text-sm">
+            <button type="button" onClick={signOut} disabled={busy} className="btn btn-secondary text-sm">
               Sign out
             </button>
           )}

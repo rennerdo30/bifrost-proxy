@@ -8,7 +8,7 @@ import {
 import { WebIcon } from '../icons'
 import { useSettings } from './SettingsContext'
 
-export function WebUISection() {
+export function WebUISection({ webUIDisabled, apiDisabled }: { webUIDisabled: boolean; apiDisabled: boolean }) {
   const { getValue, updateField } = useSettings()
 
   return (
@@ -27,7 +27,7 @@ export function WebUISection() {
             here is only used as a fallback target for the tray&apos;s &quot;Open Web UI&quot; action when the API is
             disabled — it does not start a separate listener.
           </div>
-          <div className="space-y-4">
+          <fieldset disabled={webUIDisabled} className="space-y-4">
             <FormToggle
               label="Enable Web UI"
               checked={getValue('web_ui', 'enabled', true) as boolean}
@@ -39,11 +39,11 @@ export function WebUISection() {
               value={getValue('web_ui', 'listen', '127.0.0.1:3129') as string}
               onChange={(v) => updateField('web_ui', 'listen', v)}
             />
-          </div>
+          </fieldset>
         </div>
         <div>
           <h4 className="text-sm font-medium text-bifrost-text mb-3">API</h4>
-          <div className="space-y-4">
+          <fieldset disabled={apiDisabled} className="space-y-4">
             <FormToggle
               label="Enable API"
               checked={getValue('api', 'enabled', true) as boolean}
@@ -83,7 +83,7 @@ export function WebUISection() {
                 min={1}
               />
             </div>
-          </div>
+          </fieldset>
         </div>
       </div>
     </ConfigSection>

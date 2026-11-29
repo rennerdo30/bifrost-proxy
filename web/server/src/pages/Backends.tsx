@@ -242,7 +242,7 @@ export function Backends() {
       <ConfirmModal
         isOpen={deletingBackend !== null}
         onClose={() => setDeletingBackend(null)}
-        onConfirm={() => deletingBackend && handleDeleteBackend(deletingBackend)}
+        onConfirm={() => { if (deletingBackend !== null) return handleDeleteBackend(deletingBackend) }}
         title="Delete Backend"
         message={`Are you sure you want to delete the backend "${deletingBackend}"? This action cannot be undone and will stop any active connections through this backend.`}
         confirmLabel={isDeleting ? 'Deleting...' : 'Delete'}

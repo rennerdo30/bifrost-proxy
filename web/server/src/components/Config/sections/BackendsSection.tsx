@@ -140,7 +140,7 @@ export function BackendsSection({ backends, onChange }: BackendsSectionProps) {
       <ConfirmModal
         isOpen={deletingBackend !== null}
         onClose={() => setDeletingBackend(null)}
-        onConfirm={() => deletingBackend && handleDelete(deletingBackend)}
+        onConfirm={() => { if (deletingBackend !== null) return handleDelete(deletingBackend) }}
         title="Delete Backend"
         message={`Are you sure you want to delete the backend "${deletingBackend}"? This action cannot be undone.`}
         confirmLabel="Delete"

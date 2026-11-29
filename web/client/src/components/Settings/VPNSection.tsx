@@ -12,7 +12,7 @@ import { useSettings } from './SettingsContext'
 import { validateDomain, validateIP, validateDomainOrIP } from '../../utils/validation'
 import type { TunConfig, DNSSettings } from '../../api/client'
 
-export function VPNSection() {
+export function VPNSection({ disabled = false }: { disabled?: boolean }) {
   const { getValue, getNestedValue, updateField, updateNestedField } = useSettings()
 
   const tunConfig = getValue('vpn', 'tun', {}) as TunConfig
@@ -20,6 +20,7 @@ export function VPNSection() {
 
   return (
     <ConfigSection
+      disabled={disabled}
       title="VPN Mode"
       icon={<VPNIcon />}
       description="TUN device and split tunneling"
