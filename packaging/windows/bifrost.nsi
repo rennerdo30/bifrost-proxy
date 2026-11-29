@@ -467,9 +467,12 @@ Function ${prefix}RemoveServices
   StrCpy $ServerRemoved $SvcExisted
 FunctionEnd
 
-; Close the app, then make sure no payload file is in use.
+; Close the app and stop and remove the services (their processes hold the
+; program files open), then make sure no payload file is still in use. A
+; failure after this point puts the removed services back.
 Function ${prefix}PrepareFiles
   Call ${prefix}CloseApp
+  Call ${prefix}RemoveServices
   retry_locks:
   !include "${SRC}\..\preflight-files.nsh"
   Return
@@ -879,7 +882,6 @@ FunctionEnd
 
 Section "Bifrost"
   Call PrepareFiles
-  Call RemoveServices
   SetOutPath "$INSTDIR"
   SetRebootFlag false
 
@@ -1066,7 +1068,6 @@ FunctionEnd
 Section "Uninstall"
   Call un.ValidateManifest
   Call un.PrepareFiles
-  Call un.RemoveServices
   ; Uninstalling: never put the services back.
   StrCpy $ClientRemoved 0
   StrCpy $ServerRemoved 0
