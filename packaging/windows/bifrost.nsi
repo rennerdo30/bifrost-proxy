@@ -876,6 +876,10 @@ FunctionEnd
 Function WriteConfig
   InitPluginsDir
   File "/oname=$PLUGINSDIR\secure-config.ps1" "secure-config.ps1"
+  ; Windows PowerShell 5.1 must not inherit a PowerShell 7 module path (setup
+  ; started from a pwsh terminal), or its own modules fail to load. Unset it
+  ; for this process; powershell.exe then uses its defaults.
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PSModulePath", p 0)'
   nsExec::ExecToStack /TIMEOUT=120000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\secure-config.ps1" -Dir "$ConfigDir"'
   Pop $0
   Pop $1

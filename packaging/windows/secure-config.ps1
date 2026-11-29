@@ -29,7 +29,10 @@ if (Test-Path -LiteralPath $Dir) {
     foreach ($name in 'client.yaml', 'server.yaml') {
         $file = Join-Path $Dir $name
         if (!(Test-Path -LiteralPath $file)) { continue }
-        $owner = (Get-Acl -LiteralPath $file).GetOwner([Security.Principal.SecurityIdentifier]).Value
+        # .NET directly, not Get-Acl: Windows PowerShell 5.1 started from
+        # PowerShell 7 inherits its module path, and Get-Acl then fails to load
+        # ("member AuditToString is already present").
+        $owner = [IO.File]::GetAccessControl($file).GetOwner([Security.Principal.SecurityIdentifier]).Value
         if ($owner -notin $trusted) {
             $aside = '{0}.untrusted-{1:yyyyMMddHHmmss}' -f $file, (Get-Date)
             Move-Item -LiteralPath $file -Destination $aside
