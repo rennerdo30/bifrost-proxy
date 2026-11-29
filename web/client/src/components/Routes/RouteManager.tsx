@@ -6,6 +6,7 @@ import { useToast } from '../Toast'
 import { ConfirmModal } from '../ConfirmModal'
 import { QueryError } from '../QueryError'
 import { useModalA11y } from '../../hooks/useModalA11y'
+import { RoutePatterns } from './RoutePatterns'
 
 interface RouteFormData {
   name: string
@@ -414,16 +415,7 @@ export function RouteManager({ readOnly = false }: { readOnly?: boolean }) {
                     </td>
                     <td className="px-4 py-3 font-medium text-bifrost-text">{route.name}</td>
                     <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {route.patterns.slice(0, 3).map((pattern, idx) => (
-                          <code key={idx} className="px-2 py-0.5 text-xs bg-bifrost-bg rounded font-mono text-bifrost-muted">
-                            {pattern}
-                          </code>
-                        ))}
-                        {route.patterns.length > 3 && (
-                          <span className="text-xs text-bifrost-muted">+{route.patterns.length - 3} more</span>
-                        )}
-                      </div>
+                      <RoutePatterns routeName={route.name} patterns={route.patterns} />
                     </td>
                     <td className="px-4 py-3">
                       <span className={`badge ${route.action === 'server' ? 'badge-server' : 'badge-direct'}`}>
