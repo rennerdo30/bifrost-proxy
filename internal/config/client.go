@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/rennerdo30/bifrost-proxy/internal/logging"
@@ -41,6 +42,7 @@ type ClientProxySettings struct {
 // ServerConnection contains settings for connecting to the Bifrost server.
 type ServerConnection struct {
 	Address     string             `yaml:"address" json:"address"`
+	Interface   string             `yaml:"interface,omitempty" json:"interface,omitempty"`
 	Protocol    string             `yaml:"protocol" json:"protocol"` // http, socks5
 	TLS         *TLSConfig         `yaml:"tls,omitempty" json:"tls,omitempty"`
 	Username    string             `yaml:"username,omitempty" json:"username,omitempty"`
@@ -159,6 +161,9 @@ func (c *ClientConfig) Validate() error {
 			return fmt.Errorf("server address must be in host:port format (e.g., '192.168.1.1:8080'): %w", err)
 		}
 	}
+	if err := ValidateServerInterface(c.Server.Interface); err != nil {
+		return err
+	}
 
 	// TLS to the upstream server is not implemented on the client: the
 	// connection code never reads this block, so accepting it would yield a
@@ -237,5 +242,14 @@ func (c *ClientConfig) Validate() error {
 		}
 	}
 
+	return nil
+}
+
+// ValidateServerInterface allows portable configs even if the selected
+// adapter is unplugged. Socket binding checks availability when connecting.
+func ValidateServerInterface(name string) error {
+	if strings.ContainsRune(name, '\x00') {
+		return fmt.Errorf("server interface name cannot contain a NUL character")
+	}
 	return nil
 }

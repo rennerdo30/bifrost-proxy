@@ -132,6 +132,30 @@ try {
     $auth = @{ Authorization = "Bearer $($Matches[1])" }
     Assert ($null -ne (Invoke-RestMethod -Uri 'http://127.0.0.1:7082/api/v1/config' -Headers $auth -TimeoutSec 10)) 'the server API accepts the generated token'
 
+    # The client and server are co-located on the Windows runner. Exercise
+    # the real Winsock bind via loopback and verify that an absent interface
+    # cannot silently use the previously working system route.
+    Assert (Wait-Http 'http://127.0.0.1:7383/api/v1/status') 'the client service API answers after upgrade'
+    $clientApi = 'http://127.0.0.1:7383/api/v1'
+    $network = Invoke-RestMethod -Uri "$clientApi/network/interfaces" -TimeoutSec 10
+    $loopback = $network.interfaces | Where-Object { $_.loopback -and $_.up } | Select-Object -First 1
+    Assert ($network.supported -and $null -ne $loopback) 'the client API lists the Windows loopback interface'
+    $originalUpstream = (Invoke-RestMethod -Uri "$clientApi/config" -TimeoutSec 10).server.address
+    foreach ($interface in @($loopback.name, 'bifrost-ci-missing-interface')) {
+        $body = @{ server = @{ address = '127.0.0.1:7080'; interface = $interface } } | ConvertTo-Json -Compress
+        $updated = Invoke-RestMethod -Method Put -Uri "$clientApi/config" -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 10
+        Assert (!$updated.restart_required) 'changing the upstream interface applies without restart'
+        $status = Invoke-RestMethod -Uri "$clientApi/status" -TimeoutSec 10
+        Assert ($status.server_interface -eq $interface) 'status reports the selected interface'
+        if ($interface -eq $loopback.name) {
+            Assert $status.server_connected 'the Windows client reaches its upstream via loopback'
+        } else {
+            Assert (!$status.server_connected -and $status.server_error -like "*$interface*") 'an unavailable interface does not fall back to the system route'
+        }
+    }
+    $body = @{ server = @{ address = $originalUpstream; interface = '' } } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Put -Uri "$clientApi/config" -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 10 | Out-Null
+
     # --- Upgrade removing the client and the app; then a plain upgrade keeps that.
     Install @('/NOCLIENT', '/NOGUI') 'upgrade with /NOCLIENT /NOGUI'
     Assert (!(Get-Service bifrost-client -ErrorAction SilentlyContinue)) '/NOCLIENT removes the client service'

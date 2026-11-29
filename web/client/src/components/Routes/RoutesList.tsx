@@ -1,4 +1,5 @@
 import type { Route } from '../../api/types'
+import { RoutePatterns } from './RoutePatterns'
 
 interface RoutesListProps {
   routes: Route[]
@@ -38,16 +39,7 @@ export function RoutesList({ routes }: RoutesListProps) {
                   {route.name}
                 </td>
                 <td className="table-cell">
-                  <div className="flex flex-wrap gap-1">
-                    {route.patterns.slice(0, 3).map((pattern, pIdx) => (
-                      <code key={pIdx} className="px-2 py-0.5 bg-bifrost-bg rounded text-xs font-mono text-bifrost-muted">
-                        {pattern}
-                      </code>
-                    ))}
-                    {route.patterns.length > 3 && (
-                      <span className="text-xs text-bifrost-muted">+{route.patterns.length - 3} more</span>
-                    )}
-                  </div>
+                  <RoutePatterns routeName={route.name} patterns={route.patterns} />
                 </td>
                 <td className="table-cell">
                   <span className={`badge ${route.action === 'server' ? 'badge-server' : 'badge-direct'}`}>

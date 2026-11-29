@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The client dashboard can select the network interface used to reach the
+  upstream server on Windows, macOS, and Linux
 - Windows installer (`Bifrost-<version>-setup.exe`, NSIS): installs
   `bifrost-client` and `bifrost-server`, with an optional client service (on
   by default), optional server service (off; private networks only, firewall
@@ -447,6 +449,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `device.GenerateRandomMAC`, which the production paths already used
 
 ### Fixed
+- The client Routes and Settings pages can expand a rule to show every domain pattern
 - Server dashboard prompts for an API credential when required and makes
   sign-in and confirmation dialogs keyboard accessible
 - Client dashboard explains file-only settings, displays live VPN status and

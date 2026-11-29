@@ -352,6 +352,29 @@ tray:
   start_minimized: false
 ```
 
+### Upstream Network Interface
+
+In the client dashboard, open **Settings → Bifrost Server → Network
+Interface**. **Automatic** uses system routing. Select an interface such as
+**Wi-Fi** or **Ethernet** when a VPN and the local network use the same address
+range. Save the change to apply it to new upstream connections and reachability
+checks.
+
+To configure the same setting in YAML, use the interface name shown by the
+client. The example below uses a Windows interface name.
+
+```yaml
+server:
+  address: "192.0.2.10:7080"
+  interface: "Wi-Fi"
+```
+
+This binds Bifrost's TCP sockets to the upstream server on Windows, macOS, and
+Linux. DNS lookup uses the system resolver. Direct routes and other applications
+continue to use their normal routes. A missing or unusable interface causes the
+upstream connection to fail. The operating system and VPN software still control
+whether the interface can reach the address.
+
 ### Client Route Actions
 
 - `server` - Route through Bifrost server

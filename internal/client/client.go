@@ -173,6 +173,7 @@ func New(cfg *config.ClientConfig) (*Client, error) {
 	// Create server connection
 	serverConn := NewServerConnection(ServerConnectionConfig{
 		Address:    cfg.Server.Address,
+		Interface:  cfg.Server.Interface,
 		Protocol:   cfg.Server.Protocol,
 		Username:   cfg.Server.Username,
 		Password:   cfg.Server.Password,
@@ -293,6 +294,12 @@ func (c *Client) Start(ctx context.Context) error {
 			Debugger: c.debugger,
 			ServerConnected: func() bool {
 				return c.ServerConnected(context.Background())
+			},
+			UpstreamProbe: func(ctx context.Context) (address, interfaceName string, err error) {
+				probeCtx, cancel := context.WithTimeout(ctx, serverProbeTimeout)
+				defer cancel()
+				upstream, err := c.serverConn.probe(probeCtx)
+				return upstream.Address, upstream.Interface, err
 			},
 			Token: c.config.API.Token,
 			VPNManager: func() apiclient.VPNManager {
@@ -902,31 +909,33 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 	if serversUpdated {
 		c.config.Servers = newServers
 	}
-	if server, ok := updates["server"].(map[string]interface{}); ok {
+	nextServer := c.config.Server
+	server, serverUpdated := updates["server"].(map[string]interface{})
+	if serverUpdated {
 		if addr, ok := server["address"].(string); ok {
-			c.config.Server.Address = addr
+			nextServer.Address = addr
+		}
+		if interfaceName, ok := server["interface"].(string); ok {
+			nextServer.Interface = interfaceName
 		}
 		if proto, ok := server["protocol"].(string); ok {
-			c.config.Server.Protocol = proto
+			nextServer.Protocol = proto
 		}
 		if user, ok := server["username"].(string); ok {
-			c.config.Server.Username = user
+			nextServer.Username = user
 		}
 		if pass, ok := server["password"].(string); ok {
-			c.config.Server.Password = pass
+			nextServer.Password = pass
 		}
 		if timeout, ok := server["timeout"].(string); ok {
-			c.config.Server.Timeout = config.Duration(parseDuration(timeout))
+			nextServer.Timeout = config.Duration(parseDuration(timeout))
 		}
 		if retryCount, ok := intFromJSON(server["retry_count"]); ok {
-			c.config.Server.RetryCount = retryCount
+			nextServer.RetryCount = retryCount
 		}
 		if retryDelay, ok := server["retry_delay"].(string); ok {
-			c.config.Server.RetryDelay = config.Duration(parseDuration(retryDelay))
+			nextServer.RetryDelay = config.Duration(parseDuration(retryDelay))
 		}
-		// Hot-apply the connection parameters so address/protocol/credential/
-		// timeout/retry changes take effect on the next dial without a restart.
-		c.applyServerConn()
 	}
 
 	if proxy, ok := updates["proxy"].(map[string]interface{}); ok {
@@ -1084,6 +1093,7 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 			logging.Warn("Failed to load config for update, preserving comments might fail", "error", err)
 			// Fallback to struct-based save if load fails
 			next := *c.config
+			next.Server = nextServer
 			if routeConfig != nil {
 				next.Routes = routeConfig
 			}
@@ -1099,6 +1109,11 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 			}
 		}
 		logging.Info("Configuration saved", "path", c.configPath)
+	}
+
+	if serverUpdated {
+		c.config.Server = nextServer
+		c.applyServerConn()
 	}
 
 	if routeConfig != nil {
@@ -1117,6 +1132,7 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 func (c *Client) applyServerConn() {
 	c.serverConn.Reconfigure(ServerConnectionConfig{
 		Address:    c.config.Server.Address,
+		Interface:  c.config.Server.Interface,
 		Protocol:   c.config.Server.Protocol,
 		Username:   c.config.Server.Username,
 		Password:   c.config.Server.Password,
@@ -1540,6 +1556,13 @@ func validateServerUpdate(raw interface{}) error {
 	}
 	if proto, ok := server["protocol"].(string); ok && proto != "" && proto != "http" && proto != "socks5" {
 		return fmt.Errorf("server protocol must be 'http' or 'socks5', got %q", proto)
+	}
+	if raw, exists := server["interface"]; exists {
+		name, ok := raw.(string)
+		if !ok {
+			return fmt.Errorf("server interface must be a string")
+		}
+		return config.ValidateServerInterface(name)
 	}
 	return nil
 }

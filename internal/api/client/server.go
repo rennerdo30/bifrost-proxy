@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/pprof"
 	"runtime"
@@ -27,6 +28,7 @@ import (
 	"github.com/rennerdo30/bifrost-proxy/internal/debug"
 	"github.com/rennerdo30/bifrost-proxy/internal/mesh"
 	"github.com/rennerdo30/bifrost-proxy/internal/router"
+	"github.com/rennerdo30/bifrost-proxy/internal/util"
 	"github.com/rennerdo30/bifrost-proxy/internal/version"
 	"github.com/rennerdo30/bifrost-proxy/internal/vpn"
 )
@@ -147,6 +149,7 @@ type API struct {
 	router          *router.ClientRouter
 	debugger        *debug.Logger
 	serverConnected func() bool
+	upstreamProbe   func(context.Context) (address, interfaceName string, err error)
 	token           string
 	vpnManager      VPNManager
 	cacheManager    CacheManager
@@ -187,6 +190,7 @@ type Config struct {
 	Router          *router.ClientRouter
 	Debugger        *debug.Logger
 	ServerConnected func() bool
+	UpstreamProbe   func(context.Context) (address, interfaceName string, err error)
 	Token           string
 	VPNManager      VPNManager
 	CacheManager    CacheManager
@@ -216,6 +220,7 @@ func New(cfg Config) *API {
 		router:          cfg.Router,
 		debugger:        cfg.Debugger,
 		serverConnected: cfg.ServerConnected,
+		upstreamProbe:   cfg.UpstreamProbe,
 		token:           cfg.Token,
 		vpnManager:      cfg.VPNManager,
 		cacheManager:    cfg.CacheManager,
@@ -274,6 +279,7 @@ func (a *API) HandlerWithUI() http.Handler {
 		r.Get("/v1/health", a.handleHealth)
 		r.Get("/v1/version", a.handleVersion)
 		r.Get("/v1/status", a.handleStatus)
+		r.Get("/v1/network/interfaces", a.handleNetworkInterfaces)
 		r.Post("/v1/connect", a.handleConnect)
 		r.Post("/v1/disconnect", a.handleDisconnect)
 		r.Get("/v1/servers", a.handleGetServers)
@@ -546,9 +552,15 @@ func (a *API) handleVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
+	serverAddress := a.serverAddress
 	serverConnected := false
-	if a.serverConnected != nil && a.serverConnected() {
-		serverConnected = true
+	var interfaceName string
+	var probeErr error
+	if a.upstreamProbe != nil {
+		serverAddress, interfaceName, probeErr = a.upstreamProbe(r.Context())
+		serverConnected = probeErr == nil
+	} else if a.serverConnected != nil {
+		serverConnected = a.serverConnected()
 	}
 
 	// Calculate uptime
@@ -586,7 +598,7 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"status":             "running",
 		"version":            version.Short(),
 		"server_connected":   serverConnected,
-		"server_address":     a.serverAddress,
+		"server_address":     serverAddress,
 		"http_proxy":         a.httpProxyAddr,
 		"socks5_proxy":       a.socks5ProxyAddr,
 		"vpn_enabled":        vpnEnabled,
@@ -599,7 +611,38 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"timestamp":          time.Now().Format(time.RFC3339),
 	}
 
+	if interfaceName != "" {
+		response["server_interface"] = interfaceName
+		if probeErr != nil && serverAddress != "" {
+			response["server_error"] = probeErr.Error()
+		}
+	}
 	a.writeJSON(w, http.StatusOK, response)
+}
+
+type networkInterfaceInfo struct {
+	Name     string `json:"name"`
+	Up       bool   `json:"up"`
+	Loopback bool   `json:"loopback"`
+}
+
+func (a *API) handleNetworkInterfaces(w http.ResponseWriter, _ *http.Request) {
+	supported := util.InterfaceBindingSupported()
+	interfaces := []networkInterfaceInfo{}
+	if supported {
+		systemInterfaces, err := net.Interfaces()
+		if err != nil {
+			http.Error(w, "could not list network interfaces", http.StatusInternalServerError)
+			return
+		}
+		interfaces = make([]networkInterfaceInfo, 0, len(systemInterfaces))
+		for _, iface := range systemInterfaces {
+			interfaces = append(interfaces, networkInterfaceInfo{
+				Name: iface.Name, Up: iface.Flags&net.FlagUp != 0, Loopback: iface.Flags&net.FlagLoopback != 0,
+			})
+		}
+	}
+	a.writeJSON(w, http.StatusOK, map[string]interface{}{"supported": supported, "interfaces": interfaces})
 }
 
 func (a *API) handleGetDebugEntries(w http.ResponseWriter, r *http.Request) {

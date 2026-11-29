@@ -50,6 +50,7 @@ export function Settings() {
     mutationFn: (updates: Partial<ClientConfig>) => api.updateConfig(updates),
     onSuccess: (response) => {
       queryClient.invalidateQueries({ queryKey: ['config'] })
+      queryClient.invalidateQueries({ queryKey: ['status'] })
       setLastResponse(response)
       setPendingChanges({})
       setHasChanges(false)

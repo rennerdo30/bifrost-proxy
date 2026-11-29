@@ -98,6 +98,26 @@ the client process restarts (they are in-memory, not persisted).
 
 ## Connection Management
 
+### List Network Interfaces
+
+Get interface names from the machine running the client. The dashboard uses
+them for the optional `server.interface` setting. An empty setting selects
+automatic system routing.
+
+```http
+GET /api/v1/network/interfaces
+```
+
+```json
+{
+  "supported": true,
+  "interfaces": [{"name": "Wi-Fi", "up": true, "loopback": false}]
+}
+```
+
+When an interface is configured, `GET /api/v1/status` includes
+`server_interface` and reports a failed upstream probe in `server_error`.
+
 ### Connect to Server
 
 Establish connection to the Bifrost server.
