@@ -261,7 +261,7 @@ web-dev-client:
 
 # Wails binary path and version. Keep the CLI aligned with desktop/go.mod.
 WAILS := $(shell command -v wails 2>/dev/null || echo "$(shell go env GOPATH)/bin/wails")
-WAILS_VERSION := v2.15.0
+WAILS_VERSION := v2.17.1
 
 # Check and install Wails if not present
 desktop-check-wails:

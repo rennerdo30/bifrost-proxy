@@ -8,7 +8,7 @@
 
 **Repository**: `github.com/rennerdo30/bifrost-proxy`
 **License**: MIT
-**Go Version**: 1.24+
+**Go Version**: 1.27+
 
 ## Critical Rules
 

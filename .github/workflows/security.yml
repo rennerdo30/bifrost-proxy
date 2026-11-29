@@ -9,7 +9,7 @@ on:
     - cron: '0 0 * * 0'  # Weekly on Sunday
 
 env:
-  GO_VERSION: '1.26.8'
+  GO_VERSION: '1.27.4'
 
 jobs:
   codeql:
@@ -33,7 +33,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
 
       - name: Build web UIs for embed
         run: make web-sync
@@ -58,7 +58,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
 
       - name: Build web UIs for embed
         run: make web-sync

@@ -69,6 +69,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping the variable set
 
 ### Changed
+- Toolchain and dependencies upgraded to current releases: Go 1.27.4 (module
+  `go` directive 1.27.4), Node.js 26 LTS in CI, Docker images on
+  `golang:1.27-alpine`, `node:26-alpine` and `alpine:3.24`, golangci-lint
+  v2.15.0 (now pinned in CI), staticcheck v0.8.2, and Wails CLI v2.17.1. All Go
+  modules, both web dashboards, the desktop frontend (TypeScript 5.9 to 6.0) and
+  the docs site (Astro 7.4, Starlight 0.43) are on their latest versions.
+  TypeScript 7 is held back until typescript-eslint supports it
+- Mobile app upgraded from Expo SDK 55 to SDK 58 (React Native 0.88, React
+  19.3). The splash screen is now configured through the `expo-splash-screen`
+  config plugin, because SDK 58 no longer accepts the top-level `splash` key.
+  This also fixes the failing Mobile Typecheck & Doctor CI job
+- The monitoring compose stack now uses Prometheus v3.16 and Grafana 13.2. The
+  console-template flags that Prometheus v3 removed were dropped
 - Windows- and macOS-tagged Go code is now analysed by CI. Every job runs on
   `ubuntu-latest`, so those files were cross-compiled but never linted, because
   `golangci-lint` and `staticcheck` analyse only the host platform unless `GOOS`
