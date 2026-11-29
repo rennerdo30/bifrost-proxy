@@ -258,6 +258,7 @@ func (c *Client) Start(ctx context.Context) error {
 	}
 
 	// Start HTTP listener
+	var httpProxyAddr, socks5ProxyAddr string
 	if c.config.Proxy.HTTP.Listen != "" {
 		listener, err := net.Listen("tcp", c.config.Proxy.HTTP.Listen)
 		if err != nil {
@@ -266,7 +267,8 @@ func (c *Client) Start(ctx context.Context) error {
 		c.mu.Lock()
 		c.httpListener = listener
 		c.mu.Unlock()
-		logging.Info("HTTP proxy listening", "address", c.config.Proxy.HTTP.Listen)
+		httpProxyAddr = listener.Addr().String()
+		logging.Info("HTTP proxy listening", "address", httpProxyAddr)
 
 		c.wg.Add(1)
 		go c.serveHTTP(ctx, listener, done)
@@ -281,7 +283,8 @@ func (c *Client) Start(ctx context.Context) error {
 		c.mu.Lock()
 		c.socks5Listener = listener
 		c.mu.Unlock()
-		logging.Info("SOCKS5 proxy listening", "address", c.config.Proxy.SOCKS5.Listen)
+		socks5ProxyAddr = listener.Addr().String()
+		logging.Info("SOCKS5 proxy listening", "address", socks5ProxyAddr)
 
 		c.wg.Add(1)
 		go c.serveSOCKS5(ctx, listener, done)
@@ -310,8 +313,8 @@ func (c *Client) Start(ctx context.Context) error {
 			}(),
 			MeshManager:     c.meshManager,
 			ServerAddress:   c.config.Server.Address,
-			HTTPProxyAddr:   c.config.Proxy.HTTP.Listen,
-			SOCKS5ProxyAddr: c.config.Proxy.SOCKS5.Listen,
+			HTTPProxyAddr:   httpProxyAddr,
+			SOCKS5ProxyAddr: socks5ProxyAddr,
 			ConfigGetter: func() interface{} {
 				return c.config
 			},

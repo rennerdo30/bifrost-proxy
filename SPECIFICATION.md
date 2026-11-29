@@ -687,7 +687,7 @@ All endpoints are served under the `/api/v1` prefix.
 
 ```
 GET    /api/v1/health           - Health check
-GET    /api/v1/status           - Client status + server connection
+GET    /api/v1/status           - Client status, server connection, and bound proxy listeners
 GET    /api/v1/network/interfaces - Outbound interface choices on the client
 POST   /api/v1/connect          - Connect to server
 POST   /api/v1/disconnect       - Disconnect
