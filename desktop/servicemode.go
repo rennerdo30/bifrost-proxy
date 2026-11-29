@@ -94,20 +94,14 @@ func (a *App) apiContext() (context.Context, context.CancelFunc) {
 // persistConfigLocked writes the server settings in a.clientCfg back: to the config file in embedded
 // mode, through the service API in service mode. Callers hold a.mu.
 func (a *App) persistConfigLocked() error {
-	return a.persistLocked(serverConfigUpdates)
+	return a.persistLocked(a.clientCfg, serverConfigUpdates)
 }
 
-// persistProxyLocked is persistConfigLocked for the proxy settings form,
-// which also changes the local listeners.
-func (a *App) persistProxyLocked() error {
-	return a.persistLocked(proxyConfigUpdates)
-}
-
-func (a *App) persistLocked(payload func(*config.ClientConfig) map[string]any) error {
+func (a *App) persistLocked(cfg *config.ClientConfig, payload func(*config.ClientConfig) map[string]any) error {
 	if a.remote != nil {
 		ctx, cancel := a.apiContext()
 		defer cancel()
-		if err := a.remote.UpdateConfig(ctx, payload(a.clientCfg)); err != nil {
+		if err := a.remote.UpdateConfig(ctx, payload(cfg)); err != nil {
 			if running, rerr := a.svc.Running(); rerr == nil && !running {
 				return errServiceStopped
 			}
@@ -118,7 +112,7 @@ func (a *App) persistLocked(payload func(*config.ClientConfig) map[string]any) e
 	if a.configPath == "" {
 		return nil
 	}
-	return config.Save(a.configPath, a.clientCfg)
+	return config.Save(a.configPath, cfg)
 }
 
 // syncRemoteConfigLocked refreshes a.clientCfg from the running service so
@@ -171,6 +165,12 @@ func (a *App) serviceStatus() *StatusResponse {
 	}
 	if !running {
 		status.Status = "stopped"
+		// Report the last known upstream, as embedded mode does.
+		a.mu.RLock()
+		if a.clientCfg != nil {
+			status.ServerAddress = a.clientCfg.Server.Address
+		}
+		a.mu.RUnlock()
 		return status
 	}
 	ctx, cancel := a.apiContext()

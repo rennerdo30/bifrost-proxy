@@ -8,7 +8,7 @@ import { ProxyIcon } from '../icons'
 import { useSettings } from './SettingsContext'
 import type { ListenerConfig } from '../../api/client'
 
-export function ProxySection() {
+export function ProxySection({ disabled = false }: { disabled?: boolean }) {
   const { getValue, updateField } = useSettings()
 
   const httpProxy = getValue('proxy', 'http', {}) as ListenerConfig
@@ -16,6 +16,7 @@ export function ProxySection() {
 
   return (
     <ConfigSection
+      disabled={disabled}
       title="Local Proxy"
       icon={<ProxyIcon />}
       description="Local ports that apps on this device connect to"

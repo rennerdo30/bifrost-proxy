@@ -1,9 +1,10 @@
+import { useId, useState } from 'react'
 import { useModalA11y } from '../hooks/useModalA11y'
 
 interface ConfirmModalProps {
   isOpen: boolean
   onClose: () => void
-  onConfirm: () => void
+  onConfirm: () => void | Promise<unknown>
   title: string
   message: string
   confirmLabel?: string
@@ -21,7 +22,24 @@ export function ConfirmModal({
   cancelLabel = 'Cancel',
   variant = 'default',
 }: ConfirmModalProps) {
-  const modalRef = useModalA11y(isOpen, onClose)
+  const [busy, setBusy] = useState(false)
+  const id = useId()
+  const requestClose = () => {
+    if (!busy) onClose()
+  }
+  const modalRef = useModalA11y(isOpen, requestClose)
+  const confirm = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await onConfirm()
+      onClose()
+    } catch {
+      // The caller displays the failure and can retry from this dialog.
+    } finally {
+      setBusy(false)
+    }
+  }
 
   if (!isOpen) return null
 
@@ -34,21 +52,25 @@ export function ConfirmModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="presentation">
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-bifrost-overlay backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0 bg-bifrost-overlay backdrop-blur-sm" onClick={requestClose} aria-hidden="true" />
 
       {/* Modal */}
       <div
         ref={modalRef}
-        role="dialog"
+        role="alertdialog"
         aria-modal="true"
-        aria-labelledby="confirm-modal-title"
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-message`}
+        aria-busy={busy}
         className="relative w-full max-w-md bg-bifrost-card border border-bifrost-border rounded-xl shadow-2xl animate-slide-up"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-bifrost-border">
-          <h2 id="confirm-modal-title" className="text-xl font-semibold text-bifrost-text">{title}</h2>
+          <h2 id={`${id}-title`} className="text-xl font-semibold text-bifrost-text">{title}</h2>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={requestClose}
+            disabled={busy}
             className="p-1 text-bifrost-muted hover:text-bifrost-text transition-colors"
             aria-label="Close dialog"
           >
@@ -60,22 +82,21 @@ export function ConfirmModal({
 
         {/* Content */}
         <div className="px-6 py-4">
-          <p className="text-bifrost-text/80">{message}</p>
+          <p id={`${id}-message`} className="text-bifrost-text/80">{message}</p>
         </div>
 
         {/* Footer */}
         <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-bifrost-border">
-          <button onClick={onClose} className="btn btn-secondary">
+          <button type="button" onClick={requestClose} disabled={busy} className="btn btn-secondary">
             {cancelLabel}
           </button>
           <button
-            onClick={() => {
-              onConfirm()
-              onClose()
-            }}
+            type="button"
+            onClick={confirm}
+            disabled={busy}
             className={`btn ${confirmButtonClasses[variant]}`}
           >
-            {confirmLabel}
+            {busy ? 'Working…' : confirmLabel}
           </button>
         </div>
       </div>

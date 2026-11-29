@@ -7,11 +7,12 @@ import {
 import { DebugIcon } from '../icons'
 import { useSettings } from './SettingsContext'
 
-export function DebugSection() {
+export function DebugSection({ disabled = false }: { disabled?: boolean }) {
   const { getValue, updateField } = useSettings()
 
   return (
     <ConfigSection
+      disabled={disabled}
       title="Debug Settings"
       icon={<DebugIcon />}
       description="Traffic debugging and capture settings"

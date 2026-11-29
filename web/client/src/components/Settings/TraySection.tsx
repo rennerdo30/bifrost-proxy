@@ -5,11 +5,12 @@ import {
 import { TrayIcon } from '../icons'
 import { useSettings } from './SettingsContext'
 
-export function TraySection() {
+export function TraySection({ disabled = false }: { disabled?: boolean }) {
   const { getValue, updateField } = useSettings()
 
   return (
     <ConfigSection
+      disabled={disabled}
       title="System Tray"
       icon={<TrayIcon />}
       description="System tray and quick access settings"

@@ -139,6 +139,9 @@ On Windows, when the `bifrost-client` service is installed (normally by the [Win
 
 Starting and stopping the service needs no administrator rights when it was registered with `--allow-user-control`, which the installer does. Editing servers needs the service to be running. The installer's `client.yaml` limits API changes to the server list, the active server and routes (`api.allowed_config_updates`), so other settings are edited in the file as administrator.
 
+Quick Access follows the system WebView language for English and German.
+The native tray also follows the system language.
+
 The app finds the service's configuration from the service registration (`-c <path>`) and reads `api.listen` and `api.token` from it when it can. The installer makes that folder administrator-only, so a standard user's app uses the default API address `127.0.0.1:7383`. On macOS and Linux the app always uses embedded mode.
 
 ## Configuration and preferences

@@ -1,4 +1,8 @@
-import { useEffect, useRef, useCallback, ReactNode } from 'react'
+import { useId, type KeyboardEvent, type ReactNode } from 'react'
+import { useModalA11y } from '../../hooks/useModalA11y'
+
+/** Input types for which Enter means something other than "submit". */
+const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'color', 'range'])
 
 interface ModalProps {
   isOpen: boolean
@@ -7,6 +11,8 @@ interface ModalProps {
   children: ReactNode
   onSave?: () => void
   saveLabel?: string
+  /** Label shown on the save button while `isSaving` is true. */
+  savingLabel?: string
   isSaving?: boolean
   size?: 'sm' | 'md' | 'lg' | 'xl'
 }
@@ -25,85 +31,28 @@ export function Modal({
   children,
   onSave,
   saveLabel = 'Save',
+  savingLabel = 'Saving...',
   isSaving = false,
   size = 'lg',
 }: ModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null)
-  const previousActiveElement = useRef<HTMLElement | null>(null)
-
-  // Focus trap: get all focusable elements within modal
-  const getFocusableElements = useCallback(() => {
-    if (!modalRef.current) return []
-    return Array.from(
-      modalRef.current.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      )
-    ).filter((el) => !el.hasAttribute('disabled'))
-  }, [])
-
-  // Handle keyboard navigation for focus trap
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose()
-        return
-      }
-
-      if (e.key === 'Tab') {
-        const focusableElements = getFocusableElements()
-        if (focusableElements.length === 0) return
-
-        const firstElement = focusableElements[0]
-        const lastElement = focusableElements[focusableElements.length - 1]
-
-        if (e.shiftKey) {
-          // Shift + Tab: if on first element, go to last
-          if (document.activeElement === firstElement) {
-            e.preventDefault()
-            lastElement.focus()
-          }
-        } else {
-          // Tab: if on last element, go to first
-          if (document.activeElement === lastElement) {
-            e.preventDefault()
-            firstElement.focus()
-          }
-        }
-      }
-    },
-    [onClose, getFocusableElements]
-  )
-
-  useEffect(() => {
-    if (isOpen) {
-      // Store the currently focused element to restore later
-      previousActiveElement.current = document.activeElement as HTMLElement
-
-      document.addEventListener('keydown', handleKeyDown)
-      document.body.style.overflow = 'hidden'
-
-      // Focus the first focusable element in the modal
-      requestAnimationFrame(() => {
-        const focusableElements = getFocusableElements()
-        if (focusableElements.length > 0) {
-          focusableElements[0].focus()
-        }
-      })
-    }
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown)
-      document.body.style.overflow = ''
-
-      // Restore focus to the previously focused element
-      if (previousActiveElement.current) {
-        previousActiveElement.current.focus()
-      }
-    }
-  }, [isOpen, handleKeyDown, getFocusableElements])
+  const modalRef = useModalA11y(isOpen, onClose)
+  const titleId = useId()
 
   if (!isOpen) return null
 
-  const titleId = 'modal-title'
+  // Enter in a single-line field submits, as it would in a <form>. The body is
+  // deliberately not a <form>: callers render plain <button>s inside it that
+  // would all become submit buttons. A child that consumes Enter itself calls
+  // preventDefault and is left alone.
+  const handleContentKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!onSave || isSaving || e.key !== 'Enter' || e.defaultPrevented) return
+    if (e.nativeEvent.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return
+    const target = e.target
+    if (!(target instanceof HTMLInputElement)) return
+    if (NON_TEXT_INPUT_TYPES.has(target.type)) return
+    e.preventDefault()
+    onSave()
+  }
 
   return (
     <div
@@ -126,13 +75,14 @@ export function Modal({
         className={`relative w-full ${sizeClasses[size]} bg-bifrost-card border border-bifrost-border rounded-xl shadow-2xl animate-slide-up`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-bifrost-border">
-          <h2 id={titleId} className="text-xl font-semibold text-bifrost-heading">
+        <div className="flex items-center justify-between gap-3 px-4 py-4 sm:px-6 border-b border-bifrost-border">
+          <h2 id={titleId} className="min-w-0 break-words text-xl font-semibold text-bifrost-heading">
             {title}
           </h2>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 text-bifrost-muted hover:text-bifrost-heading transition-colors"
+            className="shrink-0 p-1 text-bifrost-muted hover:text-bifrost-heading transition-colors"
             aria-label="Close dialog"
           >
             <svg
@@ -148,15 +98,18 @@ export function Modal({
         </div>
 
         {/* Content */}
-        <div className="px-6 py-4 max-h-[60vh] overflow-y-auto">{children}</div>
+        <div className="px-4 py-4 sm:px-6 max-h-[60vh] overflow-y-auto" onKeyDown={handleContentKeyDown}>
+          {children}
+        </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-bifrost-border">
-          <button onClick={onClose} className="btn btn-secondary">
+        <div className="flex items-center justify-end gap-3 px-4 py-4 sm:px-6 border-t border-bifrost-border">
+          <button type="button" onClick={onClose} className="btn btn-secondary">
             Cancel
           </button>
           {onSave && (
             <button
+              type="button"
               onClick={onSave}
               disabled={isSaving}
               className="btn btn-primary"
@@ -168,7 +121,7 @@ export function Modal({
                     className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"
                     aria-hidden="true"
                   />
-                  Saving...
+                  {savingLabel}
                 </>
               ) : (
                 saveLabel

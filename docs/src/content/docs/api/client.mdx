@@ -473,6 +473,23 @@ POST /api/v1/routes
 
 ---
 
+### Edit Route
+
+Replace an existing routing rule in one request. Use the rule's current name
+in the URL and the same request body as Add Route. Set the body's `name` to
+rename the rule.
+
+```http
+PUT /api/v1/routes/{name}
+```
+
+A successful edit returns HTTP 200 with `status: "updated"` and the rule's new
+name in `route`. An unknown current name returns 404. A duplicate new name
+returns 409. If the client limits API configuration changes, it must allow the
+`routes` key.
+
+---
+
 ### Remove Route
 
 Remove a routing rule.

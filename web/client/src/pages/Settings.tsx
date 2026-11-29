@@ -4,6 +4,7 @@ import { api, ClientConfig, ConfigUpdateResponse } from '../api/client'
 import { ConfigSection } from '../components/form'
 import { useToast } from '../components/Toast'
 import { ConfirmModal } from '../components/ConfirmModal'
+import { QueryError } from '../components/QueryError'
 import { RouteManager } from '../components/Routes/RouteManager'
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts'
@@ -31,10 +32,16 @@ export function Settings() {
   const [lastResponse, setLastResponse] = useState<ConfigUpdateResponse | null>(null)
   const [showResetConfirm, setShowResetConfirm] = useState(false)
 
-  const { data: config, isLoading, isError, error } = useQuery({
+  const { data: config, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['config'],
     queryFn: api.getConfig,
   })
+
+  const editableSections = config?.api?.allowed_config_updates
+  const restricted = Boolean(editableSections?.length)
+  const canEdit = (section: keyof ClientConfig) => !restricted || editableSections?.includes(section) === true
+  const [importing, setImporting] = useState(false)
+  const [resetting, setResetting] = useState(false)
 
   // Unsaved changes protection
   useUnsavedChanges(hasChanges)
@@ -63,6 +70,7 @@ export function Settings() {
       queryClient.invalidateQueries({ queryKey: ['config'] })
       setPendingChanges({})
       setHasChanges(false)
+      setLastResponse(null)
       showToast('Configuration reloaded successfully', 'success')
     },
     onError: (err) => {
@@ -70,9 +78,11 @@ export function Settings() {
     },
   })
 
+  const busy = updateMutation.isPending || reloadMutation.isPending || importing || resetting
+
   // Save changes
   const saveChanges = () => {
-    if (!hasChanges) return
+    if (!hasChanges || busy) return
     setSaveStatus('saving')
     updateMutation.mutate(pendingChanges)
   }
@@ -87,11 +97,13 @@ export function Settings() {
   const shortcuts = useMemo(() => ({
     'mod+s': () => { if (hasChanges) saveChanges() },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [hasChanges, pendingChanges])
+  }), [hasChanges, pendingChanges, busy])
   useKeyboardShortcuts(shortcuts)
 
   // Reset to defaults
   const resetToDefaults = async () => {
+    if (restricted || busy) return
+    setResetting(true)
     try {
       const defaults = await api.getConfigDefaults()
       // The defaults payload carries routes: null, which the update endpoint
@@ -101,10 +113,12 @@ export function Settings() {
       const sanitized = Object.fromEntries(
         Object.entries(defaults as unknown as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined)
       )
-      updateMutation.mutate(sanitized)
+      await updateMutation.mutateAsync(sanitized).catch(() => undefined)
     } catch (err) {
       if (import.meta.env.DEV) console.error('Failed to reset to defaults:', err)
       showToast(`Failed to reset to defaults: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error')
+    } finally {
+      setResetting(false)
     }
   }
 
@@ -131,7 +145,8 @@ export function Settings() {
   }
 
   // Import config
-  const importConfig = async () => {
+  const importConfig = () => {
+    if (restricted || busy) return
     const input = document.createElement('input')
     input.type = 'file'
     input.accept = '.yaml,.yml,.json'
@@ -145,12 +160,14 @@ export function Settings() {
         return
       }
 
+      setImporting(true)
       let content: string
       try {
         content = await file.text()
       } catch (readErr) {
         if (import.meta.env.DEV) console.error('Failed to read configuration file:', readErr)
         showToast('Failed to read the selected file. Please ensure the file is accessible.', 'error')
+        setImporting(false)
         return
       }
 
@@ -158,6 +175,7 @@ export function Settings() {
 
       try {
         const response = await api.importConfig(content, format)
+        cancelChanges()
         setLastResponse(response)
         queryClient.invalidateQueries({ queryKey: ['config'] })
         setSaveStatus('saved')
@@ -168,6 +186,8 @@ export function Settings() {
         showToast(`Failed to import configuration: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error')
         setSaveStatus('error')
         setTimeout(() => setSaveStatus('idle'), 3000)
+      } finally {
+        setImporting(false)
       }
     }
     input.click()
@@ -184,12 +204,8 @@ export function Settings() {
 
   if (isError) {
     return (
-      <div className="card text-center py-12 border-bifrost-error/30">
-        <svg className="w-12 h-12 mx-auto text-bifrost-error mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-        </svg>
-        <p className="text-bifrost-error">Failed to load configuration</p>
-        <p className="text-sm text-bifrost-muted mt-1">{error instanceof Error ? error.message : 'Unknown error'}</p>
+      <div className="card">
+        <QueryError what="configuration" error={error} onRetry={() => refetch()} />
       </div>
     )
   }
@@ -227,12 +243,14 @@ export function Settings() {
             </button>
             <button
               onClick={importConfig}
+              disabled={busy || restricted || hasChanges}
               className="btn btn-secondary text-sm"
             >
               Import
             </button>
             <button
               onClick={() => setShowResetConfirm(true)}
+              disabled={busy || restricted || hasChanges}
               className="btn btn-secondary text-sm"
             >
               Reset
@@ -241,13 +259,14 @@ export function Settings() {
               <>
                 <button
                   onClick={cancelChanges}
+                  disabled={busy}
                   className="btn btn-secondary text-sm"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={saveChanges}
-                  disabled={updateMutation.isPending}
+                  disabled={busy}
                   className="btn btn-primary text-sm"
                 >
                   {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
@@ -256,13 +275,20 @@ export function Settings() {
             )}
             <button
               onClick={() => reloadMutation.mutate()}
-              disabled={reloadMutation.isPending}
+              disabled={busy || hasChanges}
               className="btn btn-secondary text-sm"
             >
               {reloadMutation.isPending ? 'Reloading...' : 'Reload'}
             </button>
           </div>
         </div>
+
+        {restricted && (
+          <p id="config-access-note" className="rounded-lg border border-bifrost-border px-4 py-3 text-sm text-bifrost-muted">
+            This client allows dashboard edits to {editableSections?.join(', ')}.
+            To change other settings, edit the client configuration file as an administrator.
+          </p>
+        )}
 
         {/* Unsaved Changes Banner */}
         {hasChanges && (
@@ -281,7 +307,7 @@ export function Settings() {
             </div>
             <button
               onClick={saveChanges}
-              disabled={updateMutation.isPending}
+              disabled={busy}
               className="btn btn-primary text-sm"
             >
               {updateMutation.isPending ? 'Saving...' : 'Save Now'}
@@ -308,26 +334,24 @@ export function Settings() {
           </div>
         )}
 
-        {/* Sections */}
-        <ServerSection />
-        <ProxySection />
+        <ServerSection disabled={busy || !canEdit('server')} />
+        <ProxySection disabled={busy || !canEdit('proxy')} />
 
-        {/* Routes */}
         <ConfigSection
           title="Routes"
           icon={<RouteIcon />}
-          description="Domain routing rules - control how traffic is routed based on domain patterns"
+          description="Control how traffic is routed based on domain patterns."
         >
-          <RouteManager />
+          <RouteManager readOnly={!canEdit('routes')} />
         </ConfigSection>
 
-        <DebugSection />
-        <LoggingSection />
-        <TraySection />
-        <WebUISection />
-        <AutoUpdateSection />
-        <VPNSection />
-        <MeshSection />
+        <DebugSection disabled={busy || !canEdit('debug')} />
+        <LoggingSection disabled={busy || !canEdit('logging')} />
+        <TraySection disabled={busy || !canEdit('tray')} />
+        <WebUISection webUIDisabled={busy || !canEdit('web_ui')} apiDisabled={busy || !canEdit('api')} />
+        <AutoUpdateSection disabled={busy || !canEdit('auto_update')} />
+        <VPNSection disabled={busy || !canEdit('vpn')} />
+        <MeshSection disabled={busy || !canEdit('mesh')} />
 
         <ConfirmModal
           isOpen={showResetConfirm}

@@ -1,12 +1,28 @@
 import { useVersion, useHealth } from '../../hooks/useStats'
 import { ThemeToggle } from '../ThemeToggle'
 import { ApiTokenButton } from './ApiTokenButton'
+import { isUnauthorized } from '../../api/client'
 
 export function Header() {
   const { data: version } = useVersion()
-  const { data: health } = useHealth()
+  const { data: health, error: healthError, isLoading: healthLoading } = useHealth()
 
+  // A 401 means the server answered and wants the API token; reporting that
+  // as "Disconnected" sent operators looking for a network fault.
+  const needsSignIn = isUnauthorized(healthError)
   const isHealthy = health?.status === 'healthy'
+  const statusLabel = healthLoading
+    ? 'Connecting…'
+    : needsSignIn
+      ? 'Sign-in required'
+      : isHealthy
+        ? 'Connected'
+        : 'Disconnected'
+  const statusDot = isHealthy
+    ? 'bg-bifrost-success animate-pulse-subtle'
+    : healthLoading || needsSignIn
+      ? 'bg-bifrost-warning'
+      : 'bg-bifrost-error'
 
   return (
     <header className="bg-bifrost-card border-b border-bifrost-border">
@@ -38,16 +54,13 @@ export function Header() {
           {/* Status and Version */}
           <div className="flex items-center gap-2 sm:gap-3">
             {/* Connection Status */}
-            <div className="flex items-center gap-2" role="status">
+            <div className="flex items-center gap-2" role="status" title={statusLabel}>
               <div
-                className={`w-2 h-2 rounded-full ${
-                  isHealthy ? 'bg-bifrost-success animate-pulse-subtle' : 'bg-bifrost-error'
-                }`}
+                className={`w-2 h-2 rounded-full ${statusDot}`}
                 aria-hidden="true"
               />
-              <span className="text-sm text-bifrost-subtle">
-                {isHealthy ? 'Connected' : 'Disconnected'}
-              </span>
+              <span className="hidden text-sm text-bifrost-subtle sm:inline">{statusLabel}</span>
+              <span className="sr-only sm:hidden">{statusLabel}</span>
             </div>
 
             {/* Version Badge */}

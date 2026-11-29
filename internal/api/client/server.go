@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/pprof"
@@ -300,7 +302,8 @@ func (a *API) HandlerWithUI() http.Handler {
 		})
 		r.Route("/v1/routes", func(r chi.Router) {
 			r.Get("/", a.handleGetRoutes)
-			r.Post("/", a.handleAddRoute)
+			r.Post("/", a.handleSaveRoute)
+			r.Put("/{name}", a.handleSaveRoute)
 			r.Delete("/{name}", a.handleRemoveRoute)
 			r.Get("/test", a.handleTestRoute)
 		})
@@ -755,11 +758,14 @@ func (a *API) handleTestRoute(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, response)
 }
 
-func (a *API) handleAddRoute(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleSaveRoute(w http.ResponseWriter, r *http.Request) {
 	if a.configUpdater == nil {
 		a.writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{
 			"error": "Config management not available",
 		})
+		return
+	}
+	if a.rejectLockedRoutes(w) {
 		return
 	}
 
@@ -801,17 +807,21 @@ func (a *API) handleAddRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Check if route with this name already exists
+	// PUT edits the existing rule in the same update as the replacement.
+	previousName := chi.URLParam(r, "name")
 	if a.router != nil {
-		routes := a.router.Routes()
-		for _, route := range routes {
-			if route.Name == newRoute.Name {
-				a.writeJSON(w, http.StatusConflict, map[string]interface{}{
-					"error": "Route with this name already exists",
-					"route": newRoute.Name,
-				})
+		found := previousName == ""
+		for _, route := range a.router.Routes() {
+			if route.Name == previousName {
+				found = true
+			} else if route.Name == newRoute.Name {
+				a.writeRouteUpdateError(w, ErrRouteConflict, newRoute.Name)
 				return
 			}
+		}
+		if !found {
+			a.writeRouteUpdateError(w, ErrRouteNotFound, previousName)
+			return
 		}
 	}
 
@@ -823,23 +833,43 @@ func (a *API) handleAddRoute(w http.ResponseWriter, r *http.Request) {
 		"priority": newRoute.Priority,
 	}
 
-	// Update config with new routes
-	if err := a.configUpdater(map[string]interface{}{
-		"_add_route": routeMap,
-	}); err != nil {
-		a.writeJSON(w, http.StatusInternalServerError, map[string]interface{}{
-			"error":   "Failed to update config",
-			"message": err.Error(),
-		})
+	updates := map[string]interface{}{"_add_route": routeMap}
+	status, code := "created", http.StatusCreated
+	if previousName != "" {
+		updates["_remove_route"] = previousName
+		status, code = "updated", http.StatusOK
+	}
+	if err := a.configUpdater(updates); err != nil {
+		a.writeRouteUpdateError(w, err, newRoute.Name)
 		return
 	}
 
-	a.writeJSON(w, http.StatusCreated, map[string]interface{}{
-		"status":  "created",
+	a.writeJSON(w, code, map[string]interface{}{
+		"status":  status,
 		"route":   newRoute.Name,
 		"domains": newRoute.Domains,
 		"action":  newRoute.Action,
 	})
+}
+
+// Route update errors can also come from the config updater after another
+// request changes the routing table between route lookup and the update.
+var (
+	ErrRouteNotFound = errors.New("route not found")
+	ErrRouteConflict = errors.New("route with this name already exists")
+)
+
+func (a *API) writeRouteUpdateError(w http.ResponseWriter, err error, name string) {
+	switch {
+	case errors.Is(err, ErrRouteNotFound):
+		a.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Route not found", "route": name})
+	case errors.Is(err, ErrRouteConflict):
+		a.writeJSON(w, http.StatusConflict, map[string]string{"error": "Route with this name already exists", "route": name})
+	default:
+		a.writeJSON(w, http.StatusInternalServerError, map[string]string{
+			"error": "Failed to update config", "message": err.Error(),
+		})
+	}
 }
 
 func (a *API) handleRemoveRoute(w http.ResponseWriter, r *http.Request) {
@@ -849,6 +879,9 @@ func (a *API) handleRemoveRoute(w http.ResponseWriter, r *http.Request) {
 		a.writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{
 			"error": "Config management not available",
 		})
+		return
+	}
+	if a.rejectLockedRoutes(w) {
 		return
 	}
 
@@ -863,22 +896,14 @@ func (a *API) handleRemoveRoute(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !found {
-			a.writeJSON(w, http.StatusNotFound, map[string]interface{}{
-				"error": "Route not found",
-				"route": name,
-			})
+			a.writeRouteUpdateError(w, ErrRouteNotFound, name)
 			return
 		}
 	}
 
 	// Update config to remove the route
-	if err := a.configUpdater(map[string]interface{}{
-		"_remove_route": name,
-	}); err != nil {
-		a.writeJSON(w, http.StatusInternalServerError, map[string]interface{}{
-			"error":   "Failed to update config",
-			"message": err.Error(),
-		})
+	if err := a.configUpdater(map[string]interface{}{"_remove_route": name}); err != nil {
+		a.writeRouteUpdateError(w, err, name)
 		return
 	}
 
@@ -886,6 +911,33 @@ func (a *API) handleRemoveRoute(w http.ResponseWriter, r *http.Request) {
 		"status": "removed",
 		"route":  name,
 	})
+}
+
+// routesConfigKey is the top-level config key the route endpoints change.
+const routesConfigKey = "routes"
+
+// rejectLockedRoutes answers 400 when api.allowed_config_updates is set and
+// does not include "routes". The config updater enforces the same list, but
+// its error reached the route endpoints as a 500 "Failed to update config",
+// which the dashboard could not tell apart from a failed disk write; checking
+// up front gives the documented 400 with the same message PUT /config uses.
+func (a *API) rejectLockedRoutes(w http.ResponseWriter) bool {
+	if a.configGetter == nil {
+		return false
+	}
+	cfg, ok := a.configGetter().(*config.ClientConfig)
+	if !ok || cfg == nil || len(cfg.API.AllowedConfigUpdates) == 0 {
+		return false
+	}
+	for _, key := range cfg.API.AllowedConfigUpdates {
+		if key == routesConfigKey {
+			return false
+		}
+	}
+	a.writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+		"error": fmt.Sprintf("config key %q cannot be changed through the API here (api.allowed_config_updates); edit the config file as an administrator", routesConfigKey),
+	})
+	return true
 }
 
 func (a *API) writeJSON(w http.ResponseWriter, status int, data interface{}) {

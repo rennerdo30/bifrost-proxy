@@ -697,7 +697,10 @@ POST   /api/v1/server/select    - Select active server
 GET    /api/v1/settings         - Get settings
 POST   /api/v1/settings         - Update settings
 
-GET    /api/v1/routes           - List routing rules (and management)
+GET    /api/v1/routes           - List routing rules
+POST   /api/v1/routes           - Add a routing rule
+PUT    /api/v1/routes/{name}    - Replace or rename a routing rule
+DELETE /api/v1/routes/{name}    - Remove a routing rule
 GET    /api/v1/debug/...        - Traffic debugging (recent traffic, live WebSocket, clear)
 GET    /api/v1/vpn/...          - VPN/TUN mode control and split tunneling
 GET    /api/v1/cache/...        - Client-side cache control

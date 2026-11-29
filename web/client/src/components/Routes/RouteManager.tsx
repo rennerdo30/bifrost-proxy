@@ -1,9 +1,11 @@
-import { useEffect, useState, useRef } from 'react'
+import { useId, useState, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import type { Route, RouteTestResult } from '../../api/types'
 import { useToast } from '../Toast'
 import { ConfirmModal } from '../ConfirmModal'
+import { QueryError } from '../QueryError'
+import { useModalA11y } from '../../hooks/useModalA11y'
 
 interface RouteFormData {
   name: string
@@ -12,301 +14,111 @@ interface RouteFormData {
   priority: number
 }
 
-interface AddRouteModalProps {
-  isOpen: boolean
+interface RouteFormModalProps {
   onClose: () => void
-  onAdd: (route: RouteFormData) => void
+  onSubmit: (route: RouteFormData) => void
+  route?: Route
   existingNames: string[]
+  isPending: boolean
 }
 
-function AddRouteModal({ isOpen, onClose, onAdd, existingNames }: AddRouteModalProps) {
-  const [name, setName] = useState('')
-  const [patterns, setPatterns] = useState('')
-  const [action, setAction] = useState<'server' | 'direct'>('server')
-  const [priority, setPriority] = useState(100)
+function RouteFormModal({ route, onClose, onSubmit, existingNames, isPending }: RouteFormModalProps) {
+  const [name, setName] = useState(route?.name ?? '')
+  const [patterns, setPatterns] = useState(route?.patterns.join('\n') ?? '')
+  const [action, setAction] = useState(route?.action ?? 'server')
+  const [priority, setPriority] = useState(route?.priority ?? 100)
   const [error, setError] = useState('')
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
-
-    if (!name.trim()) {
-      setError('Route name is required')
-      return
-    }
-
-    if (existingNames.includes(name.trim())) {
-      setError('A route with this name already exists')
-      return
-    }
-
-    const patternList = patterns.split('\n').map(p => p.trim()).filter(p => p)
-    if (patternList.length === 0) {
-      setError('At least one domain pattern is required')
-      return
-    }
-
-    onAdd({
-      name: name.trim(),
-      patterns: patternList,
-      action,
-      priority,
-    })
-
-    // Reset form
-    setName('')
-    setPatterns('')
-    setAction('server')
-    setPriority(100)
+  const id = useId()
+  const requestClose = () => {
+    if (!isPending) onClose()
   }
+  const panel = useModalA11y(true, requestClose)
 
-  if (!isOpen) return null
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault()
+    if (isPending) return
+    const cleanName = name.trim()
+    const domains = patterns.split('\n').map(pattern => pattern.trim()).filter(Boolean)
+    if (!cleanName) {
+      setError('Enter a route name.')
+    } else if (cleanName !== route?.name && existingNames.includes(cleanName)) {
+      setError('A route with this name already exists.')
+    } else if (!domains.length) {
+      setError('Enter at least one domain pattern.')
+    } else {
+      setError('')
+      onSubmit({ name: cleanName, patterns: domains, action, priority })
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-bifrost-overlay backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-lg bg-bifrost-card border border-bifrost-border rounded-xl shadow-2xl animate-slide-up">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-bifrost-border">
-          <h2 className="text-xl font-semibold text-bifrost-text">Add Route</h2>
-          <button
-            onClick={onClose}
-            className="p-1 text-bifrost-muted hover:text-bifrost-text transition-colors"
-            aria-label="Close dialog"
-          >
-            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="px-6 py-4 space-y-4">
-          {error && (
-            <div className="p-3 bg-bifrost-error/10 border border-bifrost-error/30 rounded-lg text-sm text-bifrost-error">
-              {error}
-            </div>
-          )}
-
-          <div>
-            <label className="block text-sm font-medium text-bifrost-text mb-1">Name</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., social-media"
-              className="input w-full"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-bifrost-text mb-1">
-              Domain Patterns
-              <span className="text-bifrost-muted font-normal ml-1">(one per line)</span>
-            </label>
-            <textarea
-              value={patterns}
-              onChange={(e) => setPatterns(e.target.value)}
-              placeholder="*.facebook.com&#10;*.twitter.com&#10;instagram.com"
-              rows={4}
-              className="input w-full font-mono text-sm"
-            />
-            <p className="text-xs text-bifrost-muted mt-1">
-              Use * as wildcard. Example: *.example.com matches all subdomains.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
+      <div className="absolute inset-0 bg-bifrost-overlay backdrop-blur-sm" onClick={requestClose} aria-hidden="true" />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${id}-title`}
+        className="relative max-h-full w-full max-w-lg overflow-y-auto rounded-xl border border-bifrost-border bg-bifrost-card shadow-2xl"
+      >
+        <h2 id={`${id}-title`} className="border-b border-bifrost-border px-4 py-4 text-xl font-semibold text-bifrost-text sm:px-6">
+          {route ? 'Edit route' : 'Add route'}
+        </h2>
+        <form onSubmit={submit} className="space-y-4 px-4 py-4 sm:px-6" aria-busy={isPending}>
+          {error && <p role="alert" className="rounded-lg bg-bifrost-error/10 p-3 text-sm text-bifrost-error">{error}</p>}
+          <fieldset disabled={isPending} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-bifrost-text mb-1">Action</label>
-              <select
-                value={action}
-                onChange={(e) => setAction(e.target.value as 'server' | 'direct')}
-                className="input w-full"
-              >
-                <option value="server">Server (Proxy)</option>
-                <option value="direct">Direct</option>
-              </select>
+              <label htmlFor={`${id}-name`} className="mb-1 block text-sm font-medium">Name</label>
+              <input id={`${id}-name`} value={name} onChange={e => setName(e.target.value)} className="input w-full" />
             </div>
-
             <div>
-              <label className="block text-sm font-medium text-bifrost-text mb-1">Priority</label>
-              <input
-                type="number"
-                value={priority}
-                onChange={(e) => setPriority(parseInt(e.target.value) || 0)}
-                min={0}
-                max={1000}
-                className="input w-full"
+              <label htmlFor={`${id}-patterns`} className="mb-1 block text-sm font-medium">Domain patterns</label>
+              <textarea
+                id={`${id}-patterns`}
+                value={patterns}
+                onChange={e => setPatterns(e.target.value)}
+                aria-describedby={`${id}-patterns-help`}
+                rows={4}
+                className="input w-full font-mono text-sm"
               />
-              <p className="text-xs text-bifrost-muted mt-1">Higher = checked first</p>
+              <p id={`${id}-patterns-help`} className="mt-1 text-xs text-bifrost-muted">
+                Enter one pattern per line. For example, *.example.com matches subdomains of example.com.
+              </p>
             </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-4 border-t border-bifrost-border">
-            <button type="button" onClick={onClose} className="btn btn-secondary">
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-primary">
-              Add Route
-            </button>
-          </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor={`${id}-action`} className="mb-1 block text-sm font-medium">Action</label>
+                <select id={`${id}-action`} value={action} onChange={e => setAction(e.target.value as RouteFormData['action'])} className="input w-full">
+                  <option value="server">Server (Proxy)</option>
+                  <option value="direct">Direct</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${id}-priority`} className="mb-1 block text-sm font-medium">Priority</label>
+                <input
+                  id={`${id}-priority`}
+                  type="number"
+                  value={priority}
+                  min={0}
+                  max={1000}
+                  onChange={e => setPriority(Number(e.target.value))}
+                  className="input w-full"
+                />
+                <p className="mt-1 text-xs text-bifrost-muted">Higher priorities are checked first.</p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-3 border-t border-bifrost-border pt-4">
+              <button type="button" onClick={requestClose} className="btn btn-secondary">Cancel</button>
+              <button type="submit" className="btn btn-primary">{isPending ? 'Saving…' : route ? 'Save changes' : 'Add route'}</button>
+            </div>
+          </fieldset>
         </form>
       </div>
     </div>
   )
 }
 
-interface EditRouteModalProps {
-  isOpen: boolean
-  onClose: () => void
-  onSave: (route: RouteFormData) => void
-  route: Route | null
-  existingNames: string[]
-}
-
-function EditRouteModal({ isOpen, onClose, onSave, route, existingNames }: EditRouteModalProps) {
-  const [name, setName] = useState(route?.name || '')
-  const [patterns, setPatterns] = useState(route?.patterns.join('\n') || '')
-  const [action, setAction] = useState<'server' | 'direct'>(route?.action || 'server')
-  const [priority, setPriority] = useState(route?.priority || 100)
-  const [error, setError] = useState('')
-
-  // Re-seed the form when the edited route changes. This was a useState call
-  // — its initializer runs exactly once, so editing a second route showed the
-  // first route's values.
-  useEffect(() => {
-    if (route) {
-      setName(route.name)
-      setPatterns(route.patterns.join('\n'))
-      setAction(route.action)
-      setPriority(route.priority)
-    }
-  }, [route])
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
-
-    if (!name.trim()) {
-      setError('Route name is required')
-      return
-    }
-
-    // Check for duplicate names (excluding current route)
-    if (route && name.trim() !== route.name && existingNames.includes(name.trim())) {
-      setError('A route with this name already exists')
-      return
-    }
-
-    const patternList = patterns.split('\n').map(p => p.trim()).filter(p => p)
-    if (patternList.length === 0) {
-      setError('At least one domain pattern is required')
-      return
-    }
-
-    onSave({
-      name: name.trim(),
-      patterns: patternList,
-      action,
-      priority,
-    })
-  }
-
-  if (!isOpen || !route) return null
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-bifrost-overlay backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-lg bg-bifrost-card border border-bifrost-border rounded-xl shadow-2xl animate-slide-up">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-bifrost-border">
-          <h2 className="text-xl font-semibold text-bifrost-text">Edit Route</h2>
-          <button
-            onClick={onClose}
-            className="p-1 text-bifrost-muted hover:text-bifrost-text transition-colors"
-            aria-label="Close dialog"
-          >
-            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="px-6 py-4 space-y-4">
-          {error && (
-            <div className="p-3 bg-bifrost-error/10 border border-bifrost-error/30 rounded-lg text-sm text-bifrost-error">
-              {error}
-            </div>
-          )}
-
-          <div>
-            <label className="block text-sm font-medium text-bifrost-text mb-1">Name</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., social-media"
-              className="input w-full"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-bifrost-text mb-1">
-              Domain Patterns
-              <span className="text-bifrost-muted font-normal ml-1">(one per line)</span>
-            </label>
-            <textarea
-              value={patterns}
-              onChange={(e) => setPatterns(e.target.value)}
-              placeholder="*.facebook.com&#10;*.twitter.com&#10;instagram.com"
-              rows={4}
-              className="input w-full font-mono text-sm"
-            />
-            <p className="text-xs text-bifrost-muted mt-1">
-              Use * as wildcard. Example: *.example.com matches all subdomains.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-bifrost-text mb-1">Action</label>
-              <select
-                value={action}
-                onChange={(e) => setAction(e.target.value as 'server' | 'direct')}
-                className="input w-full"
-              >
-                <option value="server">Server (Proxy)</option>
-                <option value="direct">Direct</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-bifrost-text mb-1">Priority</label>
-              <input
-                type="number"
-                value={priority}
-                onChange={(e) => setPriority(parseInt(e.target.value) || 0)}
-                min={0}
-                max={1000}
-                className="input w-full"
-              />
-              <p className="text-xs text-bifrost-muted mt-1">Higher = checked first</p>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-4 border-t border-bifrost-border">
-            <button type="button" onClick={onClose} className="btn btn-secondary">
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-primary">
-              Save Changes
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  )
-}
-
-export function RouteManager() {
+export function RouteManager({ readOnly = false }: { readOnly?: boolean }) {
   const queryClient = useQueryClient()
   const { showToast } = useToast()
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -318,7 +130,7 @@ export function RouteManager() {
   const [testDomain, setTestDomain] = useState('')
   const [testResult, setTestResult] = useState<RouteTestResult | null>(null)
 
-  const { data: routes = [], isLoading, isError } = useQuery({
+  const { data: routes = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ['routes'],
     queryFn: api.getRoutes,
   })
@@ -356,18 +168,12 @@ export function RouteManager() {
   })
 
   const editMutation = useMutation({
-    mutationFn: async (route: RouteFormData) => {
-      // Edit = delete old + add new (since backend doesn't have update endpoint)
-      if (selectedRoute) {
-        await api.removeRoute(selectedRoute.name)
-      }
-      return api.addRoute({
-        name: route.name,
-        domains: route.patterns,
-        action: route.action,
-        priority: route.priority,
-      })
-    },
+    mutationFn: ({ name, route }: { name: string; route: RouteFormData }) => api.updateRoute(name, {
+      name: route.name,
+      domains: route.patterns,
+      action: route.action,
+      priority: route.priority,
+    }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['routes'] })
       queryClient.invalidateQueries({ queryKey: ['config'] })
@@ -499,11 +305,7 @@ export function RouteManager() {
   }
 
   if (isError) {
-    return (
-      <div className="p-4 bg-bifrost-error/10 border border-bifrost-error/30 rounded-lg text-sm text-bifrost-error">
-        Failed to load routes. Please try again.
-      </div>
-    )
+    return <QueryError what="routes" error={error} onRetry={() => refetch()} />
   }
 
   return (
@@ -517,7 +319,8 @@ export function RouteManager() {
             placeholder="Enter domain (e.g., google.com)"
             value={testDomain}
             onChange={(e) => setTestDomain(e.target.value)}
-            className="input flex-1"
+            aria-label="Domain to test"
+            className="input min-w-0 flex-1"
           />
           <button
             type="submit"
@@ -548,7 +351,7 @@ export function RouteManager() {
           {routes.length} route{routes.length !== 1 ? 's' : ''} configured
         </div>
         <div className="flex flex-wrap gap-2">
-          <button onClick={handleImport} className="btn btn-secondary text-sm">
+          <button onClick={handleImport} disabled={readOnly} className="btn btn-secondary text-sm">
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
             </svg>
@@ -560,7 +363,7 @@ export function RouteManager() {
             </svg>
             Export
           </button>
-          <button onClick={() => setShowAddModal(true)} className="btn btn-primary text-sm">
+          <button onClick={() => setShowAddModal(true)} disabled={readOnly} className="btn btn-primary text-sm">
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
             </svg>
@@ -635,7 +438,8 @@ export function RouteManager() {
                             setShowEditModal(true)
                           }}
                           className="p-1.5 text-bifrost-muted hover:text-bifrost-accent transition-colors"
-                          aria-label="Edit route"
+                          aria-label={`Edit route ${route.name}`}
+                          disabled={readOnly}
                         >
                           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -647,7 +451,8 @@ export function RouteManager() {
                             setShowDeleteConfirm(true)
                           }}
                           className="p-1.5 text-bifrost-muted hover:text-bifrost-error transition-colors"
-                          aria-label="Delete route"
+                          aria-label={`Delete route ${route.name}`}
+                          disabled={readOnly}
                         >
                           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -662,24 +467,27 @@ export function RouteManager() {
         </div>
       )}
 
-      {/* Modals */}
-      <AddRouteModal
-        isOpen={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        onAdd={(route) => addMutation.mutate(route)}
-        existingNames={existingNames}
-      />
+      {showAddModal && (
+        <RouteFormModal
+          onClose={() => setShowAddModal(false)}
+          onSubmit={route => addMutation.mutate(route)}
+          existingNames={existingNames}
+          isPending={addMutation.isPending}
+        />
+      )}
 
-      <EditRouteModal
-        isOpen={showEditModal}
-        onClose={() => {
-          setShowEditModal(false)
-          setSelectedRoute(null)
-        }}
-        onSave={(route) => editMutation.mutate(route)}
-        route={selectedRoute}
-        existingNames={existingNames}
-      />
+      {showEditModal && selectedRoute && (
+        <RouteFormModal
+          route={selectedRoute}
+          onClose={() => {
+            setShowEditModal(false)
+            setSelectedRoute(null)
+          }}
+          onSubmit={route => editMutation.mutate({ name: selectedRoute.name, route })}
+          existingNames={existingNames}
+          isPending={editMutation.isPending}
+        />
+      )}
 
       <ConfirmModal
         isOpen={showDeleteConfirm}
@@ -687,7 +495,7 @@ export function RouteManager() {
           setShowDeleteConfirm(false)
           setSelectedRoute(null)
         }}
-        onConfirm={() => selectedRoute && removeMutation.mutate(selectedRoute.name)}
+        onConfirm={() => { if (selectedRoute) return removeMutation.mutateAsync(selectedRoute.name) }}
         title="Delete Route"
         message={`Are you sure you want to delete the route "${selectedRoute?.name}"? This action cannot be undone.`}
         confirmLabel="Delete"

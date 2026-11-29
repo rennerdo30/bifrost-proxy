@@ -69,6 +69,26 @@ function notifyUnauthorized() {
   }
 }
 
+/**
+ * Turn an error response body into a readable message. Handlers answer either
+ * with plain text (http.Error) or with JSON such as
+ * {"error":"Failed to update config","message":"..."}; showing the JSON
+ * verbatim in a toast left users reading raw braces and quotes.
+ */
+export function errorMessageFromBody(body: string): string {
+  const text = body.trim()
+  if (!text.startsWith('{')) return text
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown; message?: unknown }
+    const error = typeof parsed.error === 'string' ? parsed.error : ''
+    const message = typeof parsed.message === 'string' ? parsed.message : ''
+    if (error && message) return `${error}: ${message}`
+    return error || message || text
+  } catch {
+    return text
+  }
+}
+
 async function fetchJSON<T>(path: string, options?: RequestInit): Promise<T> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT)
@@ -93,7 +113,7 @@ async function fetchJSON<T>(path: string, options?: RequestInit): Promise<T> {
     if (!res.ok) {
       if (res.status === 401) notifyUnauthorized()
       const text = await res.text().catch(() => '')
-      throw new APIError(res.status, text || `Request failed with status ${res.status}`)
+      throw new APIError(res.status, errorMessageFromBody(text) || `Request failed with status ${res.status}`)
     }
     return res.json()
   } catch (err) {
@@ -118,17 +138,19 @@ export function logStreamUrl(): string {
 }
 
 // VPN Types
+// Mirrors vpn.VPNStats (internal/vpn/vpn.go). status is one of disabled,
+// connecting, connected, disconnected, error.
 export interface VPNStatus {
   status: string
-  enabled: boolean
-  tunnel_type?: string
-  interface_name?: string
-  local_ip?: string
-  gateway?: string
-  dns_servers?: string[]
   bytes_sent: number
   bytes_received: number
-  connected_since?: string
+  packets_sent?: number
+  packets_received?: number
+  active_connections?: number
+  tunneled_connections?: number
+  bypassed_connections?: number
+  dns_queries?: number
+  dns_cache_hits?: number
   last_error?: string
 }
 
@@ -248,6 +270,10 @@ export interface APISettings {
   enable_request_log?: boolean
   request_log_size?: number
   websocket_max_clients?: number
+  allowed_origins?: string[]
+  // Top-level config keys the API may change (PUT /config, import, route
+  // edits). Empty or absent allows every key; set in the file only.
+  allowed_config_updates?: string[]
 }
 
 export interface TraySettings {
@@ -401,6 +427,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(route),
     }),
+  updateRoute: (name: string, route: { name: string; domains: string[]; action: string; priority: number }) =>
+    fetchJSON<{ status: string; route: string }>(`/routes/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      body: JSON.stringify(route),
+    }),
   removeRoute: (name: string) =>
     fetchJSON<{ status: string; route: string }>(`/routes/${encodeURIComponent(name)}`, {
       method: 'DELETE',
@@ -462,7 +493,8 @@ export const api = {
     })
     if (!res.ok) {
       if (res.status === 401) notifyUnauthorized()
-      throw new APIError(res.status, 'Failed to export config')
+      const text = await res.text().catch(() => '')
+      throw new APIError(res.status, errorMessageFromBody(text) || 'Failed to export config')
     }
     return res.blob()
   },

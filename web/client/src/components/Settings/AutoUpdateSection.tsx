@@ -7,11 +7,12 @@ import {
 import { UpdateIcon } from '../icons'
 import { useSettings } from './SettingsContext'
 
-export function AutoUpdateSection() {
+export function AutoUpdateSection({ disabled = false }: { disabled?: boolean }) {
   const { getValue, updateField } = useSettings()
 
   return (
     <ConfigSection
+      disabled={disabled}
       title="Auto-Update"
       icon={<UpdateIcon />}
       description="Automatic update settings"

@@ -133,8 +133,14 @@ func serverConfigUpdates(cfg *config.ClientConfig) map[string]any {
 			"is_default": s.IsDefault,
 		})
 	}
+	updates := activeServerUpdates(cfg)
+	updates["servers"] = servers
+	return updates
+}
+
+// activeServerUpdates is the PUT /config payload for an upstream-only edit.
+func activeServerUpdates(cfg *config.ClientConfig) map[string]any {
 	return map[string]any{
-		"servers": servers,
 		"server": map[string]any{
 			"address":  cfg.Server.Address,
 			"protocol": cfg.Server.Protocol,
@@ -148,8 +154,7 @@ func serverConfigUpdates(cfg *config.ClientConfig) map[string]any {
 // the active upstream and the local listeners. An installed service refuses
 // the proxy key unless the administrator allowed it.
 func proxyConfigUpdates(cfg *config.ClientConfig) map[string]any {
-	updates := serverConfigUpdates(cfg)
-	delete(updates, "servers")
+	updates := activeServerUpdates(cfg)
 	updates["proxy"] = map[string]any{
 		"http":   map[string]any{"listen": cfg.Proxy.HTTP.Listen},
 		"socks5": map[string]any{"listen": cfg.Proxy.SOCKS5.Listen},

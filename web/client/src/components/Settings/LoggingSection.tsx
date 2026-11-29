@@ -7,11 +7,12 @@ import {
 import { LogIcon } from '../icons'
 import { useSettings } from './SettingsContext'
 
-export function LoggingSection() {
+export function LoggingSection({ disabled = false }: { disabled?: boolean }) {
   const { getValue, updateField } = useSettings()
 
   return (
     <ConfigSection
+      disabled={disabled}
       title="Logging"
       icon={<LogIcon />}
       description="Application logging settings"

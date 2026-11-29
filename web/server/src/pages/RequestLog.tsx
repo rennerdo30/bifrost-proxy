@@ -28,7 +28,6 @@ export function RequestLog() {
   })
 
   const handleClear = useCallback(async () => {
-    setIsClearConfirmOpen(false)
     try {
       await api.clearRequests()
       queryClient.invalidateQueries({ queryKey: ['requests'] })

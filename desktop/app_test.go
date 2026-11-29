@@ -520,3 +520,44 @@ func TestConnectDisconnect_UnreachableUpstreamStillStops(t *testing.T) {
 		t.Error("client should be stopped after Disconnect")
 	}
 }
+
+func TestValidateProxySettings(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      *ProxySettings
+		wantErr bool
+	}{
+		{"valid", &ProxySettings{ServerAddress: "proxy.example:7080", HTTPProxyPort: 7380, SOCKS5ProxyPort: 7381}, false},
+		{"empty address keeps working", &ProxySettings{HTTPProxyPort: 7380, SOCKS5ProxyPort: 7381}, false},
+		{"zero ports keep listeners", &ProxySettings{ServerAddress: "[::1]:7080"}, false},
+		{"nil", nil, true},
+		{"address without port", &ProxySettings{ServerAddress: "proxy.example"}, true},
+		{"address with invalid port", &ProxySettings{ServerAddress: "proxy.example:7080junk"}, true},
+		{"port too high", &ProxySettings{HTTPProxyPort: 70000}, true},
+		{"negative port", &ProxySettings{SOCKS5ProxyPort: -1}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateProxySettings(tt.in)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateProxySettings() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestGetStatus_StoppedClientReportsUpstream: the window shows which server
+// Connect will use instead of "not configured".
+func TestGetStatus_StoppedClientReportsUpstream(t *testing.T) {
+	addr := freeAddr(t)
+	app := newTestApp(t, &config.ClientConfig{
+		Server: config.ServerConnection{Address: addr, Protocol: "http"},
+	})
+	status, err := app.GetStatus()
+	if err != nil {
+		t.Fatalf("GetStatus: %v", err)
+	}
+	if status.Status != "stopped" || status.ServerAddress != addr {
+		t.Fatalf("status = %+v, want stopped with server address %q", status, addr)
+	}
+}

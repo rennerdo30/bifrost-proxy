@@ -11,6 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +37,9 @@ const shutdownTimeout = 30 * time.Second
 // defaultAPIListen is the client API address the GUI uses when the config does
 // not set one. The API also serves the web dashboard.
 const defaultAPIListen = "127.0.0.1:7383"
+
+// maxPort is the highest valid TCP port.
+const maxPort = 65535
 
 // App struct holds the application state and provides methods
 // that are exposed to the frontend via Wails bindings.
@@ -127,6 +133,7 @@ type ProxySettings struct {
 	ServerProtocol  string `json:"server_protocol"`
 	HTTPProxyPort   int    `json:"http_proxy_port"`
 	SOCKS5ProxyPort int    `json:"socks5_proxy_port"`
+	PortsReadOnly   bool   `json:"ports_read_only"`
 }
 
 // NewApp creates a new App instance.
@@ -483,6 +490,9 @@ func (a *App) GetStatus() (*StatusResponse, error) {
 		return status, nil
 	}
 
+	// The configured upstream is reported even while stopped, so the window
+	// shows which server Connect will use instead of "not configured".
+	status.ServerAddress = serverAddress
 	if !c.Running() {
 		status.Status = "stopped"
 		return status, nil
@@ -491,7 +501,6 @@ func (a *App) GetStatus() (*StatusResponse, error) {
 	// Get config info
 	status.HTTPProxy = httpProxy
 	status.SOCKS5Proxy = socks5Proxy
-	status.ServerAddress = serverAddress
 
 	// Probe the server for real reachability. An empty address cannot be
 	// reachable, so skip the dial entirely in that case.
@@ -954,13 +963,17 @@ func (a *App) SetDefaultServer(serverName string) error {
 
 // GetQuickSettings returns the current quick settings.
 func (a *App) GetQuickSettings() (*QuickSettings, error) {
+	// The service status is read without holding a.mu: it performs an API
+	// request and takes the lock itself.
+	vpnEnabled := false
+	if a.serviceMode() {
+		vpnEnabled = a.serviceStatus().VPNEnabled
+	}
+
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	vpnEnabled := false
-	if a.remote != nil {
-		vpnEnabled = a.serviceStatus().VPNEnabled
-	} else if a.client != nil {
+	if a.remote == nil && a.client != nil {
 		if vpnMgr := a.client.VPNManager(); vpnMgr != nil {
 			vpnEnabled = vpnMgr.Status().Status == vpn.StatusConnected
 		}
@@ -1151,11 +1164,7 @@ func (a *App) GetProxySettings() (*ProxySettings, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	settings := &ProxySettings{
-		ServerProtocol:  "http",
-		HTTPProxyPort:   3128,
-		SOCKS5ProxyPort: 1081,
-	}
+	settings := &ProxySettings{ServerProtocol: "http"}
 
 	if a.clientCfg != nil {
 		settings.ServerAddress = a.clientCfg.Server.Address
@@ -1164,17 +1173,10 @@ func (a *App) GetProxySettings() (*ProxySettings, error) {
 			settings.ServerProtocol = "http"
 		}
 
-		// Extract ports from listen addresses
-		if a.clientCfg.Proxy.HTTP.Listen != "" {
-			if port := extractPort(a.clientCfg.Proxy.HTTP.Listen); port > 0 {
-				settings.HTTPProxyPort = port
-			}
-		}
-		if a.clientCfg.Proxy.SOCKS5.Listen != "" {
-			if port := extractPort(a.clientCfg.Proxy.SOCKS5.Listen); port > 0 {
-				settings.SOCKS5ProxyPort = port
-			}
-		}
+		settings.HTTPProxyPort = extractPort(a.clientCfg.Proxy.HTTP.Listen)
+		settings.SOCKS5ProxyPort = extractPort(a.clientCfg.Proxy.SOCKS5.Listen)
+		allowed := a.clientCfg.API.AllowedConfigUpdates
+		settings.PortsReadOnly = a.remote != nil && len(allowed) > 0 && !slices.Contains(allowed, "proxy")
 	}
 
 	return settings, nil
@@ -1189,24 +1191,39 @@ func (a *App) UpdateProxySettings(settings *ProxySettings) error {
 	if a.clientCfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
-
-	// Update server settings
-	a.clientCfg.Server.Address = settings.ServerAddress
-	a.clientCfg.Server.Protocol = settings.ServerProtocol
-
-	// Update proxy listen addresses (keep 127.0.0.1 as the bind address)
-	if settings.HTTPProxyPort > 0 {
-		a.clientCfg.Proxy.HTTP.Listen = fmt.Sprintf("127.0.0.1:%d", settings.HTTPProxyPort)
-	}
-	if settings.SOCKS5ProxyPort > 0 {
-		a.clientCfg.Proxy.SOCKS5.Listen = fmt.Sprintf("127.0.0.1:%d", settings.SOCKS5ProxyPort)
+	if err := validateProxySettings(settings); err != nil {
+		return err
 	}
 
-	// Save the updated config
-	if err := a.persistProxyLocked(); err != nil {
+	// Stage changes so a rejected update cannot change the displayed config.
+	cfg := *a.clientCfg
+	cfg.Server.Address = settings.ServerAddress
+	cfg.Server.Protocol = settings.ServerProtocol
+
+	// Compare ports before replacing a listener, preserving its configured
+	// bind address when a user edits only the upstream.
+	httpChanged := settings.HTTPProxyPort > 0 && settings.HTTPProxyPort != extractPort(cfg.Proxy.HTTP.Listen)
+	socksChanged := settings.SOCKS5ProxyPort > 0 && settings.SOCKS5ProxyPort != extractPort(cfg.Proxy.SOCKS5.Listen)
+	if httpChanged {
+		cfg.Proxy.HTTP.Listen = fmt.Sprintf("127.0.0.1:%d", settings.HTTPProxyPort)
+	}
+	if socksChanged {
+		cfg.Proxy.SOCKS5.Listen = fmt.Sprintf("127.0.0.1:%d", settings.SOCKS5ProxyPort)
+	}
+
+	payload := activeServerUpdates
+	if httpChanged || socksChanged {
+		httpPort := extractPort(cfg.Proxy.HTTP.Listen)
+		if httpPort > 0 && httpPort == extractPort(cfg.Proxy.SOCKS5.Listen) {
+			return fmt.Errorf("the HTTP and SOCKS5 proxies cannot share port %d", httpPort)
+		}
+		payload = proxyConfigUpdates
+	}
+	if err := a.persistLocked(&cfg, payload); err != nil {
 		slog.Error("failed to save config", "error", err)
 		return fmt.Errorf("failed to save config: %w", err)
 	}
+	*a.clientCfg = cfg
 	slog.Info("proxy settings saved", "service_mode", a.remote != nil, "path", a.configPath)
 
 	return nil
@@ -1269,6 +1286,27 @@ func (a *App) RestartClient() error {
 		"socks5_proxy", a.clientCfg.Proxy.SOCKS5.Listen,
 	)
 
+	return nil
+}
+
+// validateProxySettings checks the proxy settings form before it is applied.
+// A zero port means "keep the current listener".
+func validateProxySettings(settings *ProxySettings) error {
+	if settings == nil {
+		return fmt.Errorf("proxy settings are required")
+	}
+	if settings.ServerAddress != "" {
+		host, port, err := net.SplitHostPort(settings.ServerAddress)
+		portNumber, portErr := strconv.Atoi(port)
+		if err != nil || host == "" || strings.ContainsAny(host, "/?#@ \t\r\n") || portErr != nil || portNumber < 1 || portNumber > maxPort {
+			return fmt.Errorf("server address must be host:port (for example proxy.example.com:7080)")
+		}
+	}
+	for _, port := range []int{settings.HTTPProxyPort, settings.SOCKS5ProxyPort} {
+		if port < 0 || port > maxPort {
+			return fmt.Errorf("proxy port %d is out of range (1-%d)", port, maxPort)
+		}
+	}
 	return nil
 }
 

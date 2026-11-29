@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -890,58 +891,11 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 		newServers = parsed
 	}
 
-	// Handle route add/remove operations specially. These pseudo-keys are sent
-	// by the routes CRUD handlers and must mutate c.config.Routes directly.
-	// They are translated into a full "routes" replacement so they never reach
-	// config.UpdateNode as literal keys (which would corrupt the YAML).
-	routesChanged := false
-	if raw, ok := updates["_add_route"]; ok {
-		delete(updates, "_add_route")
-		route, err := parseRouteUpdate(raw)
-		if err != nil {
-			return err
-		}
-		c.config.Routes = append(c.config.Routes, route)
-		routesChanged = true
-	}
-	if raw, ok := updates["_remove_route"]; ok {
-		delete(updates, "_remove_route")
-		name, isStr := raw.(string)
-		if !isStr || name == "" {
-			return fmt.Errorf("_remove_route requires a non-empty route name")
-		}
-		filtered := c.config.Routes[:0]
-		for _, r := range c.config.Routes {
-			if r.Name == name {
-				continue
-			}
-			filtered = append(filtered, r)
-		}
-		c.config.Routes = filtered
-		routesChanged = true
-	}
-
-	if routesChanged {
-		// Reload the router so the live routing table reflects the change.
-		if err := c.router.LoadRoutes(c.config.Routes); err != nil {
-			return fmt.Errorf("reload routes: %w", err)
-		}
-		// Translate the in-memory routes into a full "routes" replacement so it
-		// is persisted correctly via the YAML node updater below.
-		routeList := make([]interface{}, 0, len(c.config.Routes))
-		for _, r := range c.config.Routes {
-			domains := make([]interface{}, len(r.Domains))
-			for i, d := range r.Domains {
-				domains[i] = d
-			}
-			routeList = append(routeList, map[string]interface{}{
-				"name":     r.Name,
-				"domains":  domains,
-				"action":   r.Action,
-				"priority": r.Priority,
-			})
-		}
-		updates["routes"] = routeList
+	// Prepare the complete route table before touching the live router. PUT
+	// /routes/{name} sends removal and replacement in the same config update.
+	routeConfig, err := c.prepareRouteUpdate(updates)
+	if err != nil {
+		return err
 	}
 
 	// Apply updates to the config
@@ -1129,7 +1083,11 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 		if err != nil {
 			logging.Warn("Failed to load config for update, preserving comments might fail", "error", err)
 			// Fallback to struct-based save if load fails
-			if err := config.Save(c.configPath, c.config); err != nil {
+			next := *c.config
+			if routeConfig != nil {
+				next.Routes = routeConfig
+			}
+			if err := config.Save(c.configPath, &next); err != nil {
 				return fmt.Errorf("failed to save config: %w", err)
 			}
 		} else {
@@ -1141,6 +1099,13 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 			}
 		}
 		logging.Info("Configuration saved", "path", c.configPath)
+	}
+
+	if routeConfig != nil {
+		if err := c.router.LoadRoutes(routeConfig); err != nil {
+			return fmt.Errorf("reload routes: %w", err)
+		}
+		c.config.Routes = routeConfig
 	}
 
 	return nil
@@ -1611,6 +1576,74 @@ func parseServersUpdate(raw interface{}) ([]config.NamedServer, error) {
 	return servers, nil
 }
 
+// prepareRouteUpdate translates route operations into one YAML replacement.
+func (c *Client) prepareRouteUpdate(updates map[string]interface{}) ([]config.ClientRouteConfig, error) {
+	add, adding := updates["_add_route"]
+	remove, removing := updates["_remove_route"]
+	if !adding && !removing {
+		return nil, nil
+	}
+
+	routes := slices.Clone(c.config.Routes)
+	indexFor := func(name string) int {
+		return slices.IndexFunc(routes, func(route config.ClientRouteConfig) bool {
+			if route.Name == "" && len(route.Domains) > 0 {
+				return route.Domains[0] == name
+			}
+			return route.Name == name
+		})
+	}
+	removeIndex := -1
+	if removing {
+		name, ok := remove.(string)
+		if !ok || name == "" {
+			return nil, fmt.Errorf("_remove_route requires a non-empty route name")
+		}
+		removeIndex = indexFor(name)
+		if removeIndex < 0 {
+			return nil, apiclient.ErrRouteNotFound
+		}
+	}
+	var replacement config.ClientRouteConfig
+	if adding {
+		var err error
+		replacement, err = parseRouteUpdate(add)
+		if err != nil {
+			return nil, err
+		}
+		if index := indexFor(replacement.Name); index >= 0 && index != removeIndex {
+			return nil, apiclient.ErrRouteConflict
+		}
+	}
+	switch {
+	case adding && removing:
+		routes[removeIndex] = replacement
+	case removing:
+		routes = slices.Delete(routes, removeIndex, removeIndex+1)
+	case adding:
+		routes = append(routes, replacement)
+	}
+
+	// Validate every entry before persisting, including the untouched rules.
+	if err := router.NewClientRouter().LoadRoutes(routes); err != nil {
+		return nil, fmt.Errorf("validate routes: %w", err)
+	}
+	routeList := make([]interface{}, 0, len(routes))
+	for _, route := range routes {
+		domains := make([]interface{}, len(route.Domains))
+		for i, domain := range route.Domains {
+			domains[i] = domain
+		}
+		routeList = append(routeList, map[string]interface{}{
+			"name": route.Name, "domains": domains, "action": route.Action, "priority": route.Priority,
+		})
+	}
+	delete(updates, "_add_route")
+	delete(updates, "_remove_route")
+	updates["routes"] = routeList
+	return routes, nil
+}
+
 func parseRouteUpdate(raw interface{}) (config.ClientRouteConfig, error) {
 	m, ok := raw.(map[string]interface{})
 	if !ok {
@@ -1630,11 +1663,22 @@ func parseRouteUpdate(raw interface{}) (config.ClientRouteConfig, error) {
 	if p, ok := intFromJSON(m["priority"]); ok {
 		route.Priority = p
 	}
-	if domains, ok := m["domains"].([]interface{}); ok {
-		for _, d := range domains {
-			if s, ok := d.(string); ok {
-				route.Domains = append(route.Domains, s)
+	if route.Name == "" {
+		return config.ClientRouteConfig{}, fmt.Errorf("route name is required")
+	}
+	if route.Action != "direct" && route.Action != "server" {
+		return config.ClientRouteConfig{}, fmt.Errorf("route action must be 'server' or 'direct'")
+	}
+	switch domains := m["domains"].(type) {
+	case []string:
+		route.Domains = slices.Clone(domains)
+	case []interface{}:
+		for _, domain := range domains {
+			value, ok := domain.(string)
+			if !ok {
+				return config.ClientRouteConfig{}, fmt.Errorf("route domains must be strings")
 			}
+			route.Domains = append(route.Domains, value)
 		}
 	}
 	if len(route.Domains) == 0 {

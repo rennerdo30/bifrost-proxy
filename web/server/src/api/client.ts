@@ -81,23 +81,48 @@ export function isFeatureUnavailable(error: unknown): boolean {
 const MAX_QUERY_RETRIES = 3
 
 /**
- * react-query retry policy that gives up immediately on an unmounted
- * endpoint. Retrying cannot make a conditionally mounted route appear, and the
- * default backoff would delay the "not configured" banner by several seconds
- * while the page shows loading skeletons.
+ * react-query retry policy (the app-wide default, see main.tsx) that gives up
+ * immediately on an unmounted endpoint or a 401 — retrying cannot make a
+ * missing or rejected credential valid or make a disabled endpoint appear.
  */
 export function retryUnlessUnavailable(failureCount: number, error: unknown): boolean {
-  return !isFeatureUnavailable(error) && failureCount < MAX_QUERY_RETRIES
+  return !isFeatureUnavailable(error) && !isUnauthorized(error) && failureCount < MAX_QUERY_RETRIES
 }
 
 /** Fired when the server rejects our credential, so the shell can prompt. */
 export const UNAUTHORIZED_EVENT = 'bifrost:unauthorized'
 
+/** Detail carried by UNAUTHORIZED_EVENT. */
+export interface UnauthorizedEventDetail {
+  /**
+   * True when this browser held a credential (session or stored token) that
+   * the server has now rejected — an expired session or a rotated token — as
+   * opposed to a first visit to a server that requires one.
+   */
+  hadCredential: boolean
+}
+
+/** Fired by anything that wants the sign-in dialog opened (e.g. an error state). */
+export const OPEN_SIGN_IN_EVENT = 'bifrost:open-sign-in'
+
+/** Ask the shell to open the sign-in dialog. */
+export function requestSignIn() {
+  window.dispatchEvent(new Event(OPEN_SIGN_IN_EVENT))
+}
+
+/** True when a request failed because the server wants a (valid) API credential. */
+export function isUnauthorized(error: unknown): boolean {
+  return error instanceof APIError && error.status === HTTP_STATUS_UNAUTHORIZED
+}
+
 function onUnauthorized() {
+  const hadCredential = hasSession() || getApiToken() !== null
   if (localStorage.getItem(SESSION_STORAGE_KEY) === '1') {
     localStorage.removeItem(SESSION_STORAGE_KEY)
   }
-  window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+  window.dispatchEvent(
+    new CustomEvent<UnauthorizedEventDetail>(UNAUTHORIZED_EVENT, { detail: { hadCredential } })
+  )
 }
 
 async function fetchJSON<T>(path: string, options?: RequestInit): Promise<T> {
@@ -368,6 +393,7 @@ export interface LoginOutcome {
  * A wrong token throws, and nothing is persisted.
  */
 export async function login(token: string): Promise<LoginOutcome> {
+  const signal = AbortSignal.timeout(DEFAULT_TIMEOUT)
   const res = await fetch(`${API_BASE}/login`, {
     method: 'POST',
     headers: {
@@ -375,6 +401,7 @@ export async function login(token: string): Promise<LoginOutcome> {
       'X-Requested-With': 'XMLHttpRequest',
     },
     credentials: 'same-origin',
+    signal,
     body: JSON.stringify({ token }),
   })
 
@@ -382,7 +409,16 @@ export async function login(token: string): Promise<LoginOutcome> {
   // server built before /login was mounted unconditionally — there the route
   // simply did not exist when no session store was configured.
   if (res.status === HTTP_STATUS_SERVICE_UNAVAILABLE || res.status === HTTP_NOT_FOUND) {
-    // No session store on this server: fall back to the bearer token.
+    // The disabled login endpoint cannot validate a token. Try it on a
+    // protected endpoint before keeping it as a bearer credential.
+    const check = await fetch(`${API_BASE}/health`, {
+      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'omit',
+      signal,
+    })
+    if (!check.ok) {
+      throw new APIError(check.status, `Could not verify the API token (HTTP ${check.status})`)
+    }
     setApiToken(token)
     localStorage.removeItem(SESSION_STORAGE_KEY)
     return { mode: 'token' }
