@@ -876,9 +876,11 @@ FunctionEnd
 Function WriteConfig
   InitPluginsDir
   File "/oname=$PLUGINSDIR\secure-config.ps1" "secure-config.ps1"
-  nsExec::ExecToLog /TIMEOUT=120000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\secure-config.ps1" -Dir "$ConfigDir"'
+  nsExec::ExecToStack /TIMEOUT=120000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\secure-config.ps1" -Dir "$ConfigDir"'
   Pop $0
-  !insertmacro LOG "secure-config $ConfigDir => $0"
+  Pop $1
+  DetailPrint "$1"
+  !insertmacro LOG "secure-config $ConfigDir => $0$\r$\n$1"
   ${If} $0 != 0
     !insertmacro FAIL "$(ERR_CONFIG) (secure-config $0)" ""
   ${EndIf}

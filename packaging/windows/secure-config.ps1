@@ -5,10 +5,15 @@
 #     (standard users may create folders in ProgramData and plant files there),
 #   - makes Administrators the owner of everything and limits access to
 #     SYSTEM and Administrators (the files hold upstream passwords and tokens).
-# Exit codes: 0 ok, 2 reparse point found, 3 permission change failed.
+# Exit codes: 0 ok, 1 unexpected error, 2 reparse point found, 3 permission
+# change failed. All output goes to stdout, which setup copies into its log.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Dir)
 $ErrorActionPreference = 'Stop'
+trap {
+    Write-Output "secure-config failed: $($_.Exception.Message)"
+    exit 1
+}
 $trusted = @('S-1-5-18', 'S-1-5-32-544')
 $reparse = [IO.FileAttributes]::ReparsePoint
 
@@ -35,15 +40,28 @@ if (Test-Path -LiteralPath $Dir) {
     New-Item -ItemType Directory -Path $Dir | Out-Null
 }
 
-$icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
-& $icacls $Dir /setowner '*S-1-5-32-544' /T /C /Q
-if ($LASTEXITCODE) { Write-Output "icacls /setowner failed ($LASTEXITCODE)"; exit 3 }
-& $icacls $Dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q
-if ($LASTEXITCODE) { Write-Output "icacls /grant failed ($LASTEXITCODE)"; exit 3 }
+# icacls reports through its exit code. Windows PowerShell 5.1 turns a native
+# program's stderr into error records, which 'Stop' would make fatal, so run
+# it with 'Continue' and fold stderr into the output.
+function Invoke-Icacls([string]$What, [string[]]$Arguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & (Join-Path $env:SystemRoot 'System32\icacls.exe') @Arguments 2>&1 | ForEach-Object { Write-Output "  icacls: $_" }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($code) {
+        Write-Output "icacls $What failed ($code)"
+        exit 3
+    }
+}
+Invoke-Icacls '/setowner' @($Dir, '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q')
+Invoke-Icacls '/grant' @($Dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q')
 if (Get-ChildItem -LiteralPath $Dir -Force) {
     # Children drop explicit entries and inherit the folder's.
-    & $icacls (Join-Path $Dir '*') /reset /T /C /Q
-    if ($LASTEXITCODE) { Write-Output "icacls /reset failed ($LASTEXITCODE)"; exit 3 }
+    Invoke-Icacls '/reset' @((Join-Path $Dir '*'), '/reset', '/T', '/C', '/Q')
 }
 Write-Output "Secured $Dir."
 exit 0
