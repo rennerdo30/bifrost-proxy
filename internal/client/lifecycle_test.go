@@ -2,7 +2,10 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,6 +69,33 @@ func newCountingListener(t *testing.T) *countingListener {
 func (c *countingListener) addr() string { return c.ln.Addr().String() }
 
 func (c *countingListener) count() int64 { return c.conns.Load() }
+
+func TestClient_StatusReportsBoundProxyAddresses(t *testing.T) {
+	upstream := newCountingListener(t)
+	c, err := New(&config.ClientConfig{
+		Proxy: config.ClientProxySettings{
+			HTTP:   config.ListenerConfig{Listen: "127.0.0.1:0"},
+			SOCKS5: config.ListenerConfig{Listen: "127.0.0.1:0"},
+		},
+		Server: config.ServerConnection{Address: upstream.addr(), Protocol: "http"},
+		API:    config.APIConfig{Enabled: true, Listen: "127.0.0.1:0"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, c.Start(context.Background()))
+	t.Cleanup(func() { stopClient(t, c) })
+
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+	c.apiServer.Handler.ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code)
+	var status struct {
+		HTTP   string `json:"http_proxy"`
+		SOCKS5 string `json:"socks5_proxy"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
+	assert.Equal(t, c.httpListener.Addr().String(), status.HTTP)
+	assert.Equal(t, c.socks5Listener.Addr().String(), status.SOCKS5)
+}
 
 // TestClient_StopStartStop_NoPanic is the regression test for the reachable
 // "close of closed channel" panic: done was allocated once in New, so the second

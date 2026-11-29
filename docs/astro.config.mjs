@@ -58,6 +58,7 @@ export default defineConfig({
         {
           label: "Usage",
           items: [
+            { label: "Proxy Setup", slug: "features/system-proxy" },
             { label: "Client CLI Reference", slug: "usage/cli-reference" },
           ],
         },

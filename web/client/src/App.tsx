@@ -7,6 +7,7 @@ import { VPN } from './pages/VPN'
 import { Mesh } from './pages/Mesh'
 import { Settings } from './pages/Settings'
 import { Logs } from './pages/Logs'
+import { Setup } from './pages/Setup'
 
 export default function App() {
   return (
@@ -18,6 +19,11 @@ export default function App() {
             <Route path="traffic" element={
               <SectionErrorBoundary section="Traffic">
                 <Traffic />
+              </SectionErrorBoundary>
+            } />
+            <Route path="setup" element={
+              <SectionErrorBoundary section="Setup">
+                <Setup />
               </SectionErrorBoundary>
             } />
             <Route path="routes" element={

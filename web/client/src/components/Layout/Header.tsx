@@ -32,7 +32,7 @@ export function Header() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">
             <div className={`badge mr-1 ${isConnected ? 'badge-success' : 'badge-error'}`} role="status">
               <span className={`w-2 h-2 rounded-full mr-2 ${isConnected ? 'bg-bifrost-success' : 'bg-bifrost-error'}`} aria-hidden="true" />
               {isConnected ? 'Server Connected' : 'Server Disconnected'}
@@ -69,7 +69,7 @@ export function Header() {
 
             {/* Documentation Link */}
             <a
-              href="https://rennerdo30.github.io/bifrost-proxy/"
+              href="https://bifrost.docs.renner.dev/"
               target="_blank"
               rel="noopener noreferrer"
               className="btn btn-ghost"

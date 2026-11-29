@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The client dashboard Setup tab shows the upstream server and active local
+  proxy addresses with copyable commands and Windows, macOS, and Linux guidance
 - The client dashboard can select the network interface used to reach the
   upstream server on Windows, macOS, and Linux
 - Windows installer (`Bifrost-<version>-setup.exe`, NSIS): installs
