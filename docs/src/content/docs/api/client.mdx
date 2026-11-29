@@ -308,6 +308,25 @@ PUT /api/v1/config
 - `mesh.enabled`
 - `mesh.device`
 
+**Restricting updates:** `api.allowed_config_updates` in the client YAML limits
+which top-level keys this endpoint, [Import Config](#import-config) and the
+route endpoints may change. A request touching any other key is rejected with
+`400` before anything is applied. An empty or missing list allows every key.
+The list itself can only be changed in the file. The
+[Windows installer](/windows-installer/) sets it to `[servers, server, routes]`,
+because that service runs as LocalSystem with an unauthenticated loopback API.
+
+```yaml
+api:
+  enabled: true
+  listen: "127.0.0.1:7383"
+  allowed_config_updates: [servers, server, routes]
+```
+
+A `servers` list and a `server.address` are validated like the file is at
+startup (host:port, protocol `http` or `socks5`, unique names), so an update
+can never save a configuration the next start would refuse.
+
 ---
 
 ### Reload Config

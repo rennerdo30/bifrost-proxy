@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -714,6 +715,9 @@ func (a *App) AddServer(server *ServerConfig) error {
 	if server.Address == "" {
 		return fmt.Errorf("server address is required")
 	}
+	if _, _, err := net.SplitHostPort(server.Address); err != nil {
+		return fmt.Errorf("server address must be host:port (for example proxy.example.com:7080): %w", err)
+	}
 
 	// Check for duplicate names
 	for _, s := range a.clientCfg.Servers {
@@ -786,6 +790,9 @@ func (a *App) UpdateServer(originalName string, server *ServerConfig) error {
 
 	if server.Address == "" {
 		return fmt.Errorf("server address is required")
+	}
+	if _, _, err := net.SplitHostPort(server.Address); err != nil {
+		return fmt.Errorf("server address must be host:port (for example proxy.example.com:7080): %w", err)
 	}
 
 	// Find the server by original name
@@ -1196,7 +1203,7 @@ func (a *App) UpdateProxySettings(settings *ProxySettings) error {
 	}
 
 	// Save the updated config
-	if err := a.persistConfigLocked(); err != nil {
+	if err := a.persistProxyLocked(); err != nil {
 		slog.Error("failed to save config", "error", err)
 		return fmt.Errorf("failed to save config: %w", err)
 	}

@@ -141,7 +141,7 @@ $preflight | Set-Content -LiteralPath (Join-Path $stageRoot 'preflight-files.nsh
 # Default configs as FileWrite lines; placeholders become installer variables.
 function Convert-Template([string]$Template, [string]$Target) {
     $lines = foreach ($line in Get-Content -LiteralPath $Template) {
-        $quoted = (Quote-Nsis $line).Replace('@LOG_DIR@', '$LogDir').Replace('@SERVER_ADDRESS@', '$Upstream')
+        $quoted = (Quote-Nsis $line).Replace('@LOG_DIR@', '$LogDir').Replace('@SERVER_ADDRESS@', '$Upstream').Replace('@API_TOKEN@', '$ApiToken')
         'FileWrite $8 "' + $quoted + '$\r$\n"'
     }
     $lines | Set-Content -LiteralPath $Target -Encoding utf8
@@ -166,7 +166,9 @@ if ($NoWebView2Bootstrapper) {
 
 # --- Compile ---------------------------------------------------------------
 $setup = Join-Path $OutDir "Bifrost-$Version-setup.exe"
-$nsisArgs.AddRange([string[]]@('-V3', '-WX', "-DVERSION=$Version", "-DVI_VERSION=$numeric", "-DSRC=$stage", "-DOUTFILE=$setup", (Join-Path $here 'bifrost.nsi')))
+# The script and the generated includes are UTF-8 (German text); makensis on
+# Windows would otherwise read BOM-less files in the ANSI code page.
+$nsisArgs.AddRange([string[]]@('-INPUTCHARSET', 'UTF8', '-V3', '-WX', "-DVERSION=$Version", "-DVI_VERSION=$numeric", "-DSRC=$stage", "-DOUTFILE=$setup", (Join-Path $here 'bifrost.nsi')))
 Invoke-Checked $MakeNsis $nsisArgs.ToArray() $here
 
 $artifact = Get-Item -LiteralPath $setup

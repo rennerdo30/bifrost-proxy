@@ -14,7 +14,7 @@ Download it from the assets of a tagged [GitHub release](https://github.com/renn
 | Component | Default | What it does |
 |-----------|---------|--------------|
 | Bifrost client service | On | Runs the local proxy (`127.0.0.1:7380` HTTP, `127.0.0.1:7381` SOCKS5) as the `bifrost-client` service. It starts automatically (delayed) with Windows and restarts after a failure. Signed-in users may start and stop it without administrator rights, so Quick Access can connect and disconnect. |
-| Bifrost server service | Off | Runs a proxy server (`:7080` HTTP, `:7180` SOCKS5) as the `bifrost-server` service for other devices. It only accepts clients from loopback and private networks, and setup opens the Windows Firewall for private and domain networks only. Add authentication before widening either. |
+| Bifrost server service | Off | Runs a proxy server (`:7080` HTTP, `:7180` SOCKS5) as the `bifrost-server` service for other devices. It only accepts clients from loopback and private networks, and setup opens the Windows Firewall for private and domain networks only. Its management API gets a random token (in `server.yaml`), because proxy clients could otherwise reach `127.0.0.1:7082` through the proxy itself. Add proxy authentication before widening access. |
 | Bifrost Quick Access | On | The desktop app with a Start menu entry. With the client service installed it controls that service (see [Desktop Client](desktop-client#service-mode)). |
 | Start at sign-in | On | Starts Quick Access hidden in the tray for every user who signs in. Only available with the app. |
 
@@ -31,11 +31,13 @@ Quick Access needs the Microsoft Edge WebView2 Runtime. Windows 11 includes it; 
 | `C:\ProgramData\Bifrost\server.yaml` | Server service configuration |
 | `C:\ProgramData\Bifrost\logs` | Service logs (rotated at 10 MB, 5 files kept) |
 
-The configuration folder does not inherit the ProgramData permissions: SYSTEM and Administrators have full control, and Users can read it. Quick Access reads the client configuration to find the service's local API.
+The configuration folder does not inherit the ProgramData permissions: it is owned by Administrators and only SYSTEM and Administrators can open it, since it holds upstream passwords and the server's API token. Because standard users may create folders in ProgramData, setup refuses junctions or symbolic links inside it and moves aside a `client.yaml` or `server.yaml` that is not owned by SYSTEM or Administrators (renamed to `*.untrusted-<timestamp>`), then writes a fresh default.
 
 Setup writes a configuration file only when it does not exist yet. Upgrades and uninstalls never change or delete your configuration.
 
-Edit the configuration in the web dashboard (client: `http://127.0.0.1:7383`, server: `http://127.0.0.1:7081`), in Quick Access, or in a text editor run as administrator. Listener changes need a service restart (**Restart Client** in Quick Access, or `Restart-Service bifrost-client`).
+Edit the configuration in a text editor run as administrator, or in the web dashboards (client: `http://127.0.0.1:7383`, server: `http://127.0.0.1:7081`, sign in with the token from `server.yaml`).
+
+The client service's API needs no token and every local user can reach it, so the installer's `client.yaml` sets `api.allowed_config_updates: [servers, server, routes]`: through the API, Quick Access and the dashboard can change the server list, the active server and routes, nothing else. Without that limit, any user could point settings such as `logging.output` at a file of their choice and have the LocalSystem service write it. Other changes (listeners, logging, VPN) go into the file as administrator; remove the line only if every local user is trusted. Listener changes need a service restart (**Restart Client** in Quick Access, or `Restart-Service bifrost-client`).
 
 ## Upgrades
 
@@ -92,6 +94,7 @@ bifrost-server.exe service install -c C:\ProgramData\Bifrost\server.yaml
 - automatic start, delayed so it does not slow down sign-in
 - restart after 5 s, 15 s and 60 s on failure (also when the process exits with an error), with the failure count reset after a day
 - `--allow-user-control` (client only) adds start and stop rights for interactive users to the service's permissions; nothing else changes
+- uninstall waits up to 60 s for the service to stop (the server drains open connections for up to its 30 s `graceful_period` first)
 - `service uninstall` stops the service, waits for it to stop, and deletes it
 
 ```mermaid

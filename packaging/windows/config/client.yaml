@@ -25,10 +25,14 @@ routes:
     priority: 1
 
 # The local API serves the web dashboard and is how Bifrost Quick Access
-# controls the service. It only listens on loopback.
+# controls the service. It only listens on loopback and needs no token, so
+# every local user can reach it; allowed_config_updates therefore limits what
+# it may change to the server list, the active server and routes. Change
+# anything else here, as an administrator.
 api:
   enabled: true
   listen: "127.0.0.1:7383"
+  allowed_config_updates: [servers, server, routes]
 
 web_ui:
   enabled: true

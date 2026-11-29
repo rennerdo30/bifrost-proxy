@@ -33,6 +33,7 @@ function Assert([bool]$Condition, [string]$Message) {
 }
 function Invoke-Bounded([string]$File, [string[]]$Arguments, [int]$Seconds = 600) {
     $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru -WindowStyle Hidden
+    $null = $process.Handle # cache the handle, or ExitCode can read as $null
     Write-Host "Started PID $($process.Id): $File $Arguments (timeout $Seconds s)"
     try {
         if (!$process.WaitForExit($Seconds * 1000)) { $process.Kill($true); $process.WaitForExit(); throw "$File timed out" }
@@ -85,13 +86,21 @@ try {
     Assert ($yaml.Contains("output: '$data\logs\client.log'")) 'client logs go to ProgramData'
     $acl = Get-Acl -LiteralPath $data
     Assert ($acl.AreAccessRulesProtected) 'config folder does not inherit ProgramData permissions'
-    $usersWrite = $acl.Access | Where-Object {
-        $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545' -and
-        ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Write)
-    }
-    Assert (!$usersWrite) 'ordinary users cannot write the configuration'
+    $sids = $acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique
+    Assert ((@($sids) -join ',') -eq 'S-1-5-18,S-1-5-32-544') "only SYSTEM and Administrators can access the configuration ($($sids -join ','))"
+    Assert ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544') 'Administrators own the configuration folder'
+    Assert ((Get-Acl -LiteralPath $clientYaml).GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544') 'Administrators own client.yaml'
 
     Assert (Wait-Http 'http://127.0.0.1:7383/api/v1/health') 'client service API answers'
+    $headers = @{ 'X-Requested-With' = 'XMLHttpRequest' }
+    $refused = $false
+    try {
+        Invoke-RestMethod -Method Put -Uri 'http://127.0.0.1:7383/api/v1/config' -Headers $headers -ContentType 'application/json' -Body '{"logging":{"output":"C:\\Windows\\Temp\\bifrost-ci.log"}}' -TimeoutSec 10 | Out-Null
+    } catch { $refused = $true }
+    Assert $refused 'the client API refuses changes outside api.allowed_config_updates'
+    Invoke-RestMethod -Method Put -Uri 'http://127.0.0.1:7383/api/v1/config' -Headers $headers -ContentType 'application/json' -Body '{"servers":[{"name":"CI","address":"ci.example:7080","protocol":"http"}]}' -TimeoutSec 10 | Out-Null
+    $servers = Invoke-RestMethod -Uri 'http://127.0.0.1:7383/api/v1/servers' -TimeoutSec 10
+    Assert (@($servers | Where-Object name -eq 'CI').Count -eq 1) 'the client API applies server list changes'
     Assert ((Get-ItemProperty -LiteralPath $runKey -Name $runValue -ErrorAction SilentlyContinue).$runValue -like '*bifrost-quick.exe" --hidden') 'app starts hidden at sign-in'
     $shell = New-Object -ComObject WScript.Shell
     Assert ((Test-Path -LiteralPath $shortcut) -and $shell.CreateShortcut($shortcut).TargetPath -eq (Join-Path $dir 'bifrost-quick.exe')) 'Start menu entry opens the app'
@@ -110,6 +119,10 @@ try {
     Assert ("$($rule.Profile)" -notmatch 'Public|Any') "firewall rule is not open on public networks ($($rule.Profile))"
     Assert ((Get-Content -LiteralPath $clientYaml -Raw).Contains('# ci-preserve')) 'upgrade keeps the client config'
     Assert (Wait-Http 'http://127.0.0.1:7082/api/v1/health') 'server service API answers'
+    $unauthorized = $false
+    try { Invoke-RestMethod -Uri 'http://127.0.0.1:7082/api/v1/config' -TimeoutSec 10 | Out-Null } catch { $unauthorized = $true }
+    Assert $unauthorized 'the server API requires the generated token'
+    Assert ((Get-Content -LiteralPath (Join-Path $data 'server.yaml') -Raw) -match "token: '[0-9A-Fa-f]{64}'") 'server config has a 256-bit API token'
 
     # --- Upgrade removing the client and the app; then a plain upgrade keeps that.
     Install @('/NOCLIENT', '/NOGUI') 'upgrade with /NOCLIENT /NOGUI'
@@ -146,9 +159,21 @@ try {
     Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
     Assert ((Get-Content -LiteralPath $clientYaml -Raw).Contains('# ci-preserve')) 'configuration survives uninstall'
 
-    # --- Reinstall picks the configuration up again; /PURGE removes it.
+    # --- Reinstall picks the configuration up again.
     Install @() 'reinstall'
     Assert ((Get-Content -LiteralPath $clientYaml -Raw).Contains('# ci-preserve')) 'reinstall reuses the configuration'
+
+    # --- A config not owned by SYSTEM or Administrators (planted by a user
+    # before setup ran) is moved aside and replaced.
+    Copy-Item -LiteralPath (Join-Path $dir 'uninstall.exe') -Destination $copy -Force
+    Assert ((Invoke-Bounded $copy @("/S _?=$dir")) -eq 0) 'uninstall before the planted-config check'
+    & icacls.exe $clientYaml /setowner '*S-1-5-32-545' /Q | Out-Null
+    Assert ($LASTEXITCODE -eq 0) 'test setup: client.yaml now owned by Users'
+    Install @() 'install over a planted config'
+    Assert ((Get-ChildItem -LiteralPath $data -Filter 'client.yaml.untrusted-*').Count -eq 1) 'the planted client.yaml was moved aside'
+    Assert (!(Get-Content -LiteralPath $clientYaml -Raw).Contains('# ci-preserve')) 'a fresh client.yaml replaced it'
+
+    # --- /PURGE removes the configuration.
     Copy-Item -LiteralPath (Join-Path $dir 'uninstall.exe') -Destination $copy -Force
     $code = Invoke-Bounded $copy @("/S /PURGE _?=$dir")
     if ($code -ne 0) { Show-Log }

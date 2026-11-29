@@ -1,4 +1,4 @@
-; Bifrost setup: NSIS 3 Unicode, per-machine, x64. Build with
+﻿; Bifrost setup: NSIS 3 Unicode, per-machine, x64. Build with
 ; packaging/windows/package.ps1, which stages the payload and generates the
 ; include files this script reads:
 ;
@@ -42,6 +42,7 @@ SetCompressor /SOLID lzma
 !include nsDialogs.nsh
 !include TextFunc.nsh
 !include WinMessages.nsh
+!include WordFunc.nsh
 
 !define PRODUCT "Bifrost"
 !define PUBLISHER "rennerdo30"
@@ -60,9 +61,7 @@ SetCompressor /SOLID lzma
 !define FW_RULE "Bifrost Server"
 !define WEBVIEW2_CLIENT "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 ; Well-known SIDs, so permissions do not depend on the Windows language.
-!define SID_SYSTEM "*S-1-5-18"
 !define SID_ADMINS "*S-1-5-32-544"
-!define SID_USERS "*S-1-5-32-545"
 
 Name "${PRODUCT}"
 OutFile "${OUTFILE}"
@@ -85,12 +84,14 @@ VIAddVersionKey /LANG=0 "CompanyName" "${PUBLISHER}"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION StartApp
 !define MUI_FINISHPAGE_RUN_TEXT "$(FINISH_RUN)"
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${SRC}\core\LICENSE.txt"
 Page custom OptionsPage OptionsLeave
 Page custom UpstreamPage UpstreamLeave
 !insertmacro MUI_PAGE_INSTFILES
+; A page's custom functions bind to the next page macro, so this must stay
+; directly above MUI_PAGE_FINISH.
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 UninstPage custom un.DataPage
@@ -159,8 +160,8 @@ LangString ERR_QUERY ${LANG_ENGLISH} "Cannot query a Bifrost service."
 LangString ERR_QUERY ${LANG_GERMAN} "Ein Bifrost-Dienst kann nicht abgefragt werden."
 LangString ERR_STOP ${LANG_ENGLISH} "Could not stop a Bifrost service. Nothing was changed."
 LangString ERR_STOP ${LANG_GERMAN} "Ein Bifrost-Dienst konnte nicht gestoppt werden. Es wurde nichts geändert."
-LangString ERR_STOP_TIMEOUT ${LANG_ENGLISH} "A Bifrost service did not stop within 30 seconds. Nothing was changed."
-LangString ERR_STOP_TIMEOUT ${LANG_GERMAN} "Ein Bifrost-Dienst wurde nicht innerhalb von 30 Sekunden gestoppt. Es wurde nichts geändert."
+LangString ERR_STOP_TIMEOUT ${LANG_ENGLISH} "A Bifrost service did not stop within 60 seconds. Nothing was changed."
+LangString ERR_STOP_TIMEOUT ${LANG_GERMAN} "Ein Bifrost-Dienst wurde nicht innerhalb von 60 Sekunden gestoppt. Es wurde nichts geändert."
 LangString ERR_DELETE ${LANG_ENGLISH} "Could not remove a Bifrost service registration."
 LangString ERR_DELETE ${LANG_GERMAN} "Eine Bifrost-Dienstregistrierung konnte nicht entfernt werden."
 LangString ERR_PENDING ${LANG_ENGLISH} "A Bifrost service is still being removed. Close the Services window and retry."
@@ -231,6 +232,7 @@ Var ManifestSize
 Var ConfigDir
 Var LogDir
 Var Purge
+Var ApiToken
 
 !macro LOG text
   FileOpen $9 "$LogPath" a
@@ -386,7 +388,9 @@ Function ${prefix}RemoveService
       !insertmacro FAIL "$(ERR_STOP) ($Svc, sc.exe $ScResult)" "${prefix}"
     ${EndIf}
   ${EndIf}
-  StrCpy $Countdown 60
+  ; 60 s: the server drains connections for up to its 30 s graceful period
+  ; before it tears down.
+  StrCpy $Countdown 120
   ${Do}
     Call ${prefix}QueryService
     ${If} $ServiceState == 1
@@ -429,6 +433,9 @@ Function ${prefix}RestoreServices
   ${If} $ClientRemoved == 1
   ${AndIf} ${FileExists} "$INSTDIR\${CLIENT_EXE}"
     StrCpy $ClientRemoved 0
+    ; A failed install may have registered the new build already.
+    nsExec::ExecToLog /TIMEOUT=90000 '"$INSTDIR\${CLIENT_EXE}" service uninstall'
+    Pop $0
     nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\${CLIENT_EXE}" service install -c "$ConfigDir\client.yaml" --allow-user-control'
     Pop $0
     ${If} $0 == 0
@@ -441,6 +448,8 @@ Function ${prefix}RestoreServices
   ${If} $ServerRemoved == 1
   ${AndIf} ${FileExists} "$INSTDIR\${SERVER_EXE}"
     StrCpy $ServerRemoved 0
+    nsExec::ExecToLog /TIMEOUT=90000 '"$INSTDIR\${SERVER_EXE}" service uninstall'
+    Pop $0
     nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\${SERVER_EXE}" service install -c "$ConfigDir\server.yaml"'
     Pop $0
     ${If} $0 == 0
@@ -627,18 +636,22 @@ Function un.onUninstFailed
   Call un.RestoreServices
 FunctionEnd
 
-; Pushes 1 when the value on the stack is empty or a plausible host:port with
-; no spaces or quotes (it is written into a single-quoted YAML string).
+; Pushes 1 when the value on the stack is empty or host:port: a non-empty host
+; without spaces, quotes, slashes, backslashes or @, and a port from 1 to
+; 65535 after the last colon (so [::1]:7080 works). The value is written into
+; a single-quoted YAML string and must pass the client's host:port check, or
+; the service would refuse to start.
 Function IsValidUpstream
   Exch $0
   Push $1
   Push $2
   Push $3
+  Push $4
   ${If} $0 == ""
     StrCpy $0 1
     Goto done
   ${EndIf}
-  StrCpy $3 0 ; seen a colon
+  StrCpy $3 -1 ; index of the last colon
   StrCpy $1 0
   ${Do}
     StrCpy $2 $0 1 $1
@@ -649,16 +662,53 @@ Function IsValidUpstream
     ${OrIf} $2 == "'"
     ${OrIf} $2 == '"'
     ${OrIf} $2 == "$\t"
+    ${OrIf} $2 == "/"
+    ${OrIf} $2 == "\"
+    ${OrIf} $2 == "@"
       StrCpy $0 0
       Goto done
     ${EndIf}
     ${If} $2 == ":"
-      StrCpy $3 1
+      StrCpy $3 $1
     ${EndIf}
     IntOp $1 $1 + 1
   ${Loop}
-  StrCpy $0 $3
+  ${If} $3 < 1 ; no colon, or no host before it
+    StrCpy $0 0
+    Goto done
+  ${EndIf}
+  IntOp $3 $3 + 1
+  StrCpy $4 $0 "" $3 ; port text
+  StrLen $1 $4
+  StrCpy $2 $4 1
+  ${If} $1 < 1
+  ${OrIf} $1 > 5
+  ${OrIf} $2 == "0" ; IntOp reads a leading 0 as octal
+    StrCpy $0 0
+    Goto done
+  ${EndIf}
+  StrCpy $1 0
+  ${Do}
+    StrCpy $2 $4 1 $1
+    ${If} $2 == ""
+      ${ExitDo}
+    ${EndIf}
+    ${If} $2 S< "0"
+    ${OrIf} $2 S> "9"
+      StrCpy $0 0
+      Goto done
+    ${EndIf}
+    IntOp $1 $1 + 1
+  ${Loop}
+  IntOp $4 $4 + 0
+  ${If} $4 < 1
+  ${OrIf} $4 > 65535
+    StrCpy $0 0
+    Goto done
+  ${EndIf}
+  StrCpy $0 1
   done:
+  Pop $4
   Pop $3
   Pop $2
   Pop $1
@@ -817,17 +867,20 @@ Function InstallService
 FunctionEnd
 
 
-; Creates the configuration folder (SYSTEM and Administrators full control,
-; Users read: the app reads the client config to find the service's API) and
+; Secures the configuration folder (secure-config.ps1: no reparse points,
+; planted configs moved aside, Administrators owner, SYSTEM and
+; Administrators only: the files hold upstream passwords and tokens) and
 ; writes the default configs that do not exist yet. Existing files are never
-; touched.
+; touched. A new server config gets a random API token, so LAN clients cannot
+; reach the server's management API through its own proxy.
 Function WriteConfig
-  CreateDirectory "$LogDir"
-  nsExec::ExecToLog /TIMEOUT=30000 '"$SYSDIR\icacls.exe" "$ConfigDir" /inheritance:r /grant:r ${SID_SYSTEM}:(OI)(CI)F ${SID_ADMINS}:(OI)(CI)F ${SID_USERS}:(OI)(CI)RX /Q'
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\secure-config.ps1" "secure-config.ps1"
+  nsExec::ExecToLog /TIMEOUT=120000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\secure-config.ps1" -Dir "$ConfigDir"'
   Pop $0
-  !insertmacro LOG "icacls $ConfigDir => $0"
+  !insertmacro LOG "secure-config $ConfigDir => $0"
   ${If} $0 != 0
-    !insertmacro FAIL "$(ERR_CONFIG)" ""
+    !insertmacro FAIL "$(ERR_CONFIG) (secure-config $0)" ""
   ${EndIf}
   ${IfNot} ${FileExists} "$ConfigDir\client.yaml"
     ClearErrors
@@ -840,6 +893,13 @@ Function WriteConfig
     !insertmacro LOG "Wrote $ConfigDir\client.yaml."
   ${EndIf}
   ${IfNot} ${FileExists} "$ConfigDir\server.yaml"
+    ; 256 random bits from two GUIDs, hex only.
+    System::Call 'ole32::CoCreateGuid(g .r1)'
+    System::Call 'ole32::CoCreateGuid(g .r2)'
+    StrCpy $ApiToken "$1$2"
+    ${WordReplace} $ApiToken "{" "" "+" $ApiToken
+    ${WordReplace} $ApiToken "}" "" "+" $ApiToken
+    ${WordReplace} $ApiToken "-" "" "+" $ApiToken
     ClearErrors
     FileOpen $8 "$ConfigDir\server.yaml" w
     ${If} ${Errors}
@@ -849,6 +909,12 @@ Function WriteConfig
     FileClose $8
     !insertmacro LOG "Wrote $ConfigDir\server.yaml."
   ${EndIf}
+  ; Files this run wrote are owned by the elevated account; make them
+  ; Administrators-owned like the rest, so the next upgrade trusts them.
+  nsExec::ExecToLog /TIMEOUT=60000 '"$SYSDIR\icacls.exe" "$ConfigDir" /setowner ${SID_ADMINS} /T /C /Q'
+  Pop $0
+  !insertmacro LOG "icacls /setowner $ConfigDir => $0"
+  CreateDirectory "$LogDir"
 FunctionEnd
 
 ; Installs the WebView2 Runtime the app needs when it is missing (Windows 11
@@ -1012,6 +1078,12 @@ Function un.ValidateManifest
     ${If} $4 != "F|"
     ${AndIf} $4 != "D|"
       !insertmacro FAIL "$(ERR_MANIFEST_READ)" "un."
+    ${EndIf}
+    ; Entries for files that are not there (the app was never installed, or
+    ; an earlier uninstall stopped halfway) have nothing to remove;
+    ; GetFullPathName would return "" for them.
+    ${IfNot} ${FileExists} "$INSTDIR\$0"
+      ${Continue}
     ${EndIf}
     System::Call 'shlwapi::PathIsRelativeW(w r0) i.r2'
     ${If} $2 == 0

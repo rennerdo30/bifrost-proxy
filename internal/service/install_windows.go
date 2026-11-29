@@ -16,7 +16,7 @@ import (
 const (
 	// windowsStopTimeout bounds how long uninstall waits for the service to
 	// reach the stopped state before deleting it.
-	windowsStopTimeout = 30 * time.Second
+	windowsStopTimeout = 60 * time.Second
 
 	// windowsStopPollInterval is how often uninstall re-queries the state.
 	windowsStopPollInterval = 250 * time.Millisecond

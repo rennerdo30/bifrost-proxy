@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bifrost-client service install --allow-user-control` (Windows) lets
   signed-in users start and stop the client service without elevation
 - `bifrost-quick --hidden` starts the desktop app in the tray
+- `api.allowed_config_updates` (client): limits which top-level keys API
+  callers may change through `PUT /api/v1/config`, config import and route
+  edits; the Windows installer sets it to `[servers, server, routes]`
 - `bifrost-server service start|stop` and `bifrost-client service start|stop`
   now control an installed systemd, launchd, or Windows service directly. The
   commands preserve the platform tool's exit failure and diagnostic output,
@@ -91,7 +94,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   60s; also on non-crash failures), rollback of a half-created service, and
   uninstall waits for the service to stop before deleting it
 - A `servers` update through `PUT /api/v1/config` is now applied to the
-  running client, not only written to the config file
+  running client, not only written to the config file, and `servers` and
+  `server.address` updates are validated like a config load, so an update can
+  no longer save a file the next start refuses
 - The desktop app (Bifrost Quick Access) moved from Wails v2 to Wails v3.1.
   It now draws its own system tray (Show, Connect/Disconnect, Open Web
   Dashboard, Quit; labels follow the system language, English or German),

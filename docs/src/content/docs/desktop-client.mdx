@@ -131,14 +131,15 @@ On Windows, when the `bifrost-client` service is installed (normally by the [Win
 |--------|---------------|--------------|
 | Connect / Disconnect | Start / stop the client inside the app | Start / stop the `bifrost-client` service |
 | Status, servers, VPN toggle | The embedded client | The service's local API (`127.0.0.1:7383` by default) |
-| Add / edit / delete servers, proxy ports | Written to the client YAML | Sent with `PUT /api/v1/config`; the service applies and saves them |
+| Add / edit / delete servers | Written to the client YAML | Sent with `PUT /api/v1/config`; the service applies and saves them |
+| Local proxy ports | Written to the client YAML | Refused by an installer-configured service (see below); change them in `client.yaml` as administrator |
 | Restart Client | Recreate the embedded client | Restart the service |
 | Auto-connect | Start the embedded client at launch | Start the service at launch if it is stopped |
 | Quit | Stop the client and exit | Exit the app; the service keeps running |
 
-Starting and stopping the service needs no administrator rights when it was registered with `--allow-user-control`, which the installer does. Editing servers or ports needs the service to be running.
+Starting and stopping the service needs no administrator rights when it was registered with `--allow-user-control`, which the installer does. Editing servers needs the service to be running. The installer's `client.yaml` limits API changes to the server list, the active server and routes (`api.allowed_config_updates`), so other settings are edited in the file as administrator.
 
-The app finds the service's configuration from the service registration (`-c <path>`) and reads its `api.listen` and `api.token` from it, so a custom API address or token keeps working. On macOS and Linux the app always uses embedded mode.
+The app finds the service's configuration from the service registration (`-c <path>`) and reads `api.listen` and `api.token` from it when it can. The installer makes that folder administrator-only, so a standard user's app uses the default API address `127.0.0.1:7383`. On macOS and Linux the app always uses embedded mode.
 
 ## Configuration and preferences
 

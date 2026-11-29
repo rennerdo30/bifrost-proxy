@@ -10,7 +10,7 @@ import (
 )
 
 // serviceStopTimeout bounds how long Disconnect waits for the service to stop.
-const serviceStopTimeout = 30 * time.Second
+const serviceStopTimeout = 60 * time.Second
 
 // windowsServiceController drives the client service through the Service
 // Control Manager with the minimum access rights, so it works unelevated when

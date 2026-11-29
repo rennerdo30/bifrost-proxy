@@ -42,10 +42,14 @@ access_control:
     - "fe80::/10"
   blacklist: []
 
-# Management API and dashboard: loopback only.
+# Management API and dashboard: loopback only, with a random token generated
+# by the installer. The token matters even on loopback: clients of this proxy
+# could otherwise reach 127.0.0.1:7082 through it. Sign in to the dashboard
+# with it.
 api:
   enabled: true
   listen: "127.0.0.1:7082"
+  token: '@API_TOKEN@'
 
 web_ui:
   enabled: true

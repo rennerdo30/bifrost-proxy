@@ -118,8 +118,9 @@ func (r *remoteClient) SetVPN(ctx context.Context, enabled bool) error {
 	return r.do(ctx, http.MethodPost, path, nil, nil)
 }
 
-// serverConfigUpdates is the PUT /config payload that persists everything the
-// GUI edits: the named servers, the active upstream and the local listeners.
+// serverConfigUpdates is the PUT /config payload for server edits: the named
+// servers and the active upstream. The installer's api.allowed_config_updates
+// permits exactly these (plus routes).
 func serverConfigUpdates(cfg *config.ClientConfig) map[string]any {
 	servers := make([]map[string]any, 0, len(cfg.Servers))
 	for _, s := range cfg.Servers {
@@ -140,9 +141,18 @@ func serverConfigUpdates(cfg *config.ClientConfig) map[string]any {
 			"username": cfg.Server.Username,
 			"password": cfg.Server.Password,
 		},
-		"proxy": map[string]any{
-			"http":   map[string]any{"listen": cfg.Proxy.HTTP.Listen},
-			"socks5": map[string]any{"listen": cfg.Proxy.SOCKS5.Listen},
-		},
 	}
+}
+
+// proxyConfigUpdates is the PUT /config payload for the proxy settings form:
+// the active upstream and the local listeners. An installed service refuses
+// the proxy key unless the administrator allowed it.
+func proxyConfigUpdates(cfg *config.ClientConfig) map[string]any {
+	updates := serverConfigUpdates(cfg)
+	delete(updates, "servers")
+	updates["proxy"] = map[string]any{
+		"http":   map[string]any{"listen": cfg.Proxy.HTTP.Listen},
+		"socks5": map[string]any{"listen": cfg.Proxy.SOCKS5.Listen},
+	}
+	return updates
 }

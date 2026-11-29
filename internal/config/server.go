@@ -356,6 +356,15 @@ type APIConfig struct {
 	// this check exists at all: without it any page could connect to a Bifrost
 	// reachable from the victim's browser.
 	AllowedOrigins []string `yaml:"allowed_origins,omitempty" json:"allowed_origins,omitempty"`
+
+	// AllowedConfigUpdates (client only) limits which top-level config keys
+	// API callers may change (PUT /api/v1/config, config import, route
+	// edits). Empty allows every key. The Windows installer sets it for the
+	// LocalSystem client service, whose unauthenticated loopback API any local
+	// user can reach: without the limit a user could point logging.output or
+	// other paths at arbitrary files and have SYSTEM write them. The list
+	// itself can only be changed in the config file.
+	AllowedConfigUpdates []string `yaml:"allowed_config_updates,omitempty" json:"allowed_config_updates,omitempty"`
 }
 
 // AllowedOriginsWildcard is the explicit opt-out value for APIConfig.AllowedOrigins

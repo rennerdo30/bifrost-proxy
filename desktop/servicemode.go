@@ -91,13 +91,23 @@ func (a *App) apiContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(parent, remoteRequestTimeout)
 }
 
-// persistConfigLocked writes a.clientCfg back: to the config file in embedded
+// persistConfigLocked writes the server settings in a.clientCfg back: to the config file in embedded
 // mode, through the service API in service mode. Callers hold a.mu.
 func (a *App) persistConfigLocked() error {
+	return a.persistLocked(serverConfigUpdates)
+}
+
+// persistProxyLocked is persistConfigLocked for the proxy settings form,
+// which also changes the local listeners.
+func (a *App) persistProxyLocked() error {
+	return a.persistLocked(proxyConfigUpdates)
+}
+
+func (a *App) persistLocked(payload func(*config.ClientConfig) map[string]any) error {
 	if a.remote != nil {
 		ctx, cancel := a.apiContext()
 		defer cancel()
-		if err := a.remote.UpdateConfig(ctx, serverConfigUpdates(a.clientCfg)); err != nil {
+		if err := a.remote.UpdateConfig(ctx, payload(a.clientCfg)); err != nil {
 			if running, rerr := a.svc.Running(); rerr == nil && !running {
 				return errServiceStopped
 			}
