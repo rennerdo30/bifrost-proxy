@@ -305,7 +305,7 @@ jobs:
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
 
       # nofynetray compiles out the client's fyne.io/systray adapter: the app
       # draws its own tray through Wails (see desktop/Taskfile.yml).
