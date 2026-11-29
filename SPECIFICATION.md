@@ -1636,7 +1636,7 @@ vpn:
 
 ## 19. Desktop Client
 
-The desktop client is a native [Wails](https://wails.io/) quick-access wrapper around the same embedded Go client used by `bifrost-client`. It is deliberately smaller than the web dashboard.
+The desktop client is a native [Wails v3](https://v3.wails.io/) quick-access wrapper around the same embedded Go client used by `bifrost-client`. It is deliberately smaller than the web dashboard.
 
 ### 19.1 Implemented Surface
 
@@ -1647,7 +1647,8 @@ The desktop client is a native [Wails](https://wails.io/) quick-access wrapper a
 - Edit the upstream address/protocol and local HTTP/SOCKS5 ports; restart the client to apply listener changes
 - Enable/disable an already-configured VPN manager
 - Persist Auto-connect and Start-minimized GUI preferences
-- Provide one process-lifetime tray across client Start/Stop cycles
+- Provide its own Wails system tray (Show, Connect/Disconnect, Open Web Dashboard, Quit); closing the window hides it to the tray
+- Run as a single instance; a second launch focuses the existing window
 
 The desktop window does not implement split-tunnel rule editing, traffic-log viewing, recent-connection tables, bandwidth graphs, or update controls. Those remain web-dashboard/config-file surfaces.
 
@@ -1661,16 +1662,16 @@ graph LR
     CORE --> SOCKS[Local SOCKS5 proxy]
     CORE --> API[Client API and web dashboard]
     CORE --> VPN[Optional VPN manager]
-    CORE --> TRAY[Process-wide system tray]
+    APP --> TRAY[Wails system tray]
     CORE --> UPSTREAM[Configured Bifrost server]
     TRAY --> FE
 ```
 
-The tray's **Connect/Disconnect** action controls operating-system proxy settings; it is distinct from both the Wails window's local-client lifecycle button and its VPN-mode toggle. **Quick Access** restores the Wails window; **Open Dashboard** opens the client web UI.
+`desktop.App` is a Wails service; the frontend calls its methods by name (`main.App.<Method>`) through `@wailsio/runtime`. The tray's **Connect/Disconnect** is the same local-client lifecycle action as the window's main button. The app disables the client's own fyne.io/systray tray (and compiles it out with the `nofynetray` build tag), so the process shows exactly one tray icon.
 
 ### 19.3 Configuration
 
-The app loads the ordinary `config.ClientConfig` YAML, forces the local API on for the embedded dashboard, and saves server/listener changes back to that file. GUI-only preferences live in `quick-preferences.json` below the user config directory. Auto-connect defaults to true. Start-minimized hides the initial Wails window, which can be restored from the tray.
+The app loads the ordinary `config.ClientConfig` YAML, forces the local API on for the embedded dashboard, and saves server/listener changes back to that file. GUI-only preferences live in `quick-preferences.json` below the user config directory. Auto-connect defaults to true. Start-minimized starts the app in the tray with the window hidden.
 
 ### 19.4 Building and Releases
 
@@ -1681,11 +1682,11 @@ Wails GUI binaries are built on native Linux, Windows, and macOS GitHub runners.
 - `bifrost-desktop-darwin-universal.zip`
 
 ```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.15.0
-make desktop-build
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+make desktop-build     # desktop/bin/bifrost-quick
 ```
 
-Ubuntu 24.04 builds require GTK3 and WebKitGTK 4.1 development packages and the `webkit2_41` build tag. See the desktop-client documentation for exact commands and runtime requirements.
+Builds go through `wails3` and the Taskfiles in `desktop/` (`desktop/build/config.yml` holds the product metadata). Ubuntu 24.04 builds require the GTK3 and WebKitGTK 4.1 development packages. The Windows binary cross-compiles without cgo. See the desktop-client documentation for exact commands and runtime requirements.
 
 ## 20. Mobile Client
 

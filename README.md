@@ -187,7 +187,7 @@ The rendered version of these docs is at <https://bifrost.docs.renner.dev/>.
 |-------|------------|
 | Server & client | Go 1.27 (Cobra CLI, userspace WireGuard, OpenVPN, TUN) |
 | Web UIs | React 19, TypeScript, Vite, Tailwind CSS (embedded into the binaries) |
-| Desktop app | Wails (Go + web frontend) |
+| Desktop app | Wails v3 (Go + React frontend) |
 | Mobile app | React Native / Expo |
 | Observability | Prometheus metrics, structured JSON logs |
 | Build & release | Make, GoReleaser, Docker, GitHub Actions |

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/rennerdo30/bifrost-proxy/internal/client"
 	"github.com/rennerdo30/bifrost-proxy/internal/config"
@@ -25,6 +25,14 @@ import (
 // the configured Bifrost server. The frontend polls GetStatus, so the probe has
 // to fail fast rather than inherit the client's much longer dial timeout.
 const serverProbeTimeout = 2 * time.Second
+
+// shutdownTimeout bounds how long stopping the embedded client may take when
+// the app exits.
+const shutdownTimeout = 30 * time.Second
+
+// defaultAPIListen is the client API address the GUI uses when the config does
+// not set one. The API also serves the web dashboard.
+const defaultAPIListen = "127.0.0.1:7383"
 
 // App struct holds the application state and provides methods
 // that are exposed to the frontend via Wails bindings.
@@ -39,6 +47,11 @@ type App struct {
 	client     *client.Client
 	clientCfg  *config.ClientConfig
 	configPath string
+
+	// Wails handles, set by attach before the app runs. Nil in unit tests.
+	wailsApp *application.App
+	window   *application.WebviewWindow
+	tray     *trayController
 }
 
 // StatusResponse represents the client status from the API.
@@ -124,7 +137,28 @@ func NewApp() *App {
 	}
 }
 
-// startup is called when the app starts.
+// attach stores the Wails application and main window so bound methods can
+// show the window or quit the app.
+func (a *App) attach(app *application.App, window *application.WebviewWindow) {
+	a.wailsApp = app
+	a.window = window
+}
+
+// ServiceStartup is called by Wails when the application starts.
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error { //nolint:unparam // signature fixed by the Wails service interface
+	a.startup(ctx)
+	return nil
+}
+
+// ServiceShutdown is called by Wails when the application exits.
+func (a *App) ServiceShutdown() error {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	a.shutdown(ctx)
+	return nil
+}
+
+// startup loads preferences and starts (or prepares) the embedded client.
 func (a *App) startup(ctx context.Context) {
 	a.ctx, a.cancel = context.WithCancel(ctx)
 	a.loadPreferences()
@@ -145,6 +179,10 @@ func (a *App) startup(ctx context.Context) {
 			slog.Error("failed to initialize client", "error", err)
 		}
 		slog.Info("auto-connect disabled; client loaded but not started")
+	}
+
+	if a.tray != nil {
+		go a.tray.run(a.ctx)
 	}
 
 	slog.Info("bifrost quick access started")
@@ -168,20 +206,32 @@ func (a *App) shutdown(ctx context.Context) {
 	slog.Info("bifrost quick access shutdown")
 }
 
-// showQuickAccess restores the Wails window from the process tray. Without
-// this override the core client's Quick Access item opened the web dashboard,
-// leaving a StartHidden desktop window with no tray path back to its UI.
+// showQuickAccess restores the main window from the tray (or from a second
+// launch) and brings it to the front.
 func (a *App) showQuickAccess() {
-	if a.ctx == nil {
+	if a.window == nil {
 		return
 	}
-	wailsruntime.WindowUnminimise(a.ctx)
-	wailsruntime.WindowShow(a.ctx)
+	a.window.UnMinimise()
+	a.window.Show()
+	a.window.Focus()
 }
 
 func (a *App) configureDesktopClient(c *client.Client) {
 	c.SetConfigPath(a.configPath)
-	c.SetOpenQuickHandler(a.showQuickAccess)
+}
+
+// prepareClientConfig applies the settings the desktop app relies on to a
+// loaded client config: the API must be on (it serves the web dashboard), and
+// the client's own fyne tray stays off because the app draws its own tray
+// through Wails. Two trays in one process would also fight over the macOS
+// main thread.
+func prepareClientConfig(cfg *config.ClientConfig) {
+	cfg.API.Enabled = true
+	if cfg.API.Listen == "" {
+		cfg.API.Listen = defaultAPIListen
+	}
+	cfg.Tray.Enabled = false
 }
 
 // initClient initializes and starts the embedded proxy client.
@@ -206,12 +256,7 @@ func (a *App) initClient() error {
 		cfg = config.DefaultClientConfig()
 	}
 
-	// Ensure API server is enabled for the desktop app
-	cfg.API.Enabled = true
-	if cfg.API.Listen == "" {
-		cfg.API.Listen = "127.0.0.1:7383"
-	}
-
+	prepareClientConfig(&cfg)
 	a.clientCfg = &cfg
 
 	slog.Info("client config loaded",
@@ -263,10 +308,7 @@ func (a *App) initClientStopped() error {
 		slog.Warn("failed to load config file, using defaults", "error", err)
 		cfg = config.DefaultClientConfig()
 	}
-	cfg.API.Enabled = true
-	if cfg.API.Listen == "" {
-		cfg.API.Listen = "127.0.0.1:7383"
-	}
+	prepareClientConfig(&cfg)
 	a.clientCfg = &cfg
 
 	c, err := client.New(a.clientCfg)
@@ -954,7 +996,7 @@ func (a *App) DisableVPN() error {
 // OpenWebDashboard opens the web dashboard in the default browser.
 func (a *App) OpenWebDashboard() error {
 	// Use the API listen address if configured (API server serves the Web UI)
-	url := "http://127.0.0.1:7383"
+	url := "http://" + defaultAPIListen
 	if a.clientCfg != nil && a.clientCfg.API.Listen != "" {
 		url = "http://" + a.clientCfg.API.Listen
 	}
@@ -984,8 +1026,8 @@ func (a *App) Quit() error {
 	a.savePreferences()
 	// Actually quit. The old body saved preferences and returned — the
 	// dashboard's Quit control was a no-op.
-	if a.ctx != nil {
-		wailsruntime.Quit(a.ctx)
+	if a.wailsApp != nil {
+		a.wailsApp.Quit()
 	}
 	return nil
 }
@@ -1105,11 +1147,7 @@ func (a *App) RestartClient() error {
 		if err := config.LoadAndValidate(a.configPath, &cfg); err != nil {
 			slog.Warn("failed to reload config, using current", "error", err)
 		} else {
-			// Ensure API stays enabled
-			cfg.API.Enabled = true
-			if cfg.API.Listen == "" {
-				cfg.API.Listen = "127.0.0.1:7383"
-			}
+			prepareClientConfig(&cfg)
 			a.clientCfg = &cfg
 		}
 	}

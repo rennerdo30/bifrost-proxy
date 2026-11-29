@@ -256,35 +256,43 @@ web-dev-client:
 	@echo "Starting Vite dev server for client UI..."
 	@cd web/client && npm run dev
 
-# Desktop (Wails)
-.PHONY: desktop-dev desktop-build desktop-build-all desktop-install desktop-check-wails
+# Desktop (Wails v3)
+.PHONY: desktop-dev desktop-build desktop-package desktop-build-windows desktop-test desktop-install desktop-check-wails
 
-# Wails binary path and version. Keep the CLI aligned with desktop/go.mod.
-WAILS := $(shell command -v wails 2>/dev/null || echo "$(shell go env GOPATH)/bin/wails")
-WAILS_VERSION := v2.17.1
+# Wails v3 CLI path and version. Keep the CLI aligned with desktop/go.mod.
+WAILS3 := $(shell command -v wails3 2>/dev/null || echo "$(shell go env GOPATH)/bin/wails3")
+WAILS_VERSION := v3.1.0
 
-# Check and install Wails if not present
+# Check and install the Wails v3 CLI if not present
 desktop-check-wails:
-	@if [ ! -f "$(WAILS)" ]; then \
-		echo "Wails not found, installing $(WAILS_VERSION)..."; \
-		go install github.com/wailsapp/wails/v2/cmd/wails@$(WAILS_VERSION); \
+	@if [ ! -f "$(WAILS3)" ]; then \
+		echo "wails3 not found, installing $(WAILS_VERSION)..."; \
+		go install github.com/wailsapp/wails/v3/cmd/wails3@$(WAILS_VERSION); \
 	fi
 
 desktop-dev: desktop-check-wails desktop-install
-	@echo "Starting Wails dev server..."
-	@cd desktop && $(WAILS) dev
+	@echo "Starting Wails dev mode..."
+	@cd desktop && $(WAILS3) dev
 
+# Builds desktop/bin/bifrost-quick for the current platform.
 desktop-build: desktop-check-wails desktop-install
 	@echo "Building desktop app for current platform..."
-	@cd desktop && $(WAILS) build
+	@cd desktop && $(WAILS3) build
 
-desktop-build-all: desktop-check-wails desktop-install
-	@echo "Building desktop app for all platforms..."
-	@echo "Note: Wails GUI builds require native platform libraries; release CI builds each OS on its native runner."
-	@mkdir -p $(DIST_DIR)
-	cd desktop && $(WAILS) build -platform darwin/universal -o bifrost-desktop-darwin-universal && mv build/bin/bifrost-quick.app ../$(DIST_DIR)/bifrost-desktop-darwin-universal.app
-	cd desktop && $(WAILS) build -platform windows/amd64 -o bifrost-desktop-windows-amd64.exe && mv build/bin/bifrost-desktop-windows-amd64.exe ../$(DIST_DIR)/
-	cd desktop && $(WAILS) build -platform linux/amd64 -o bifrost-desktop-linux-amd64 && mv build/bin/bifrost-desktop-linux-amd64 ../$(DIST_DIR)/
+# Builds the platform package (a .app bundle on macOS).
+desktop-package: desktop-check-wails desktop-install
+	@echo "Packaging desktop app for current platform..."
+	@cd desktop && $(WAILS3) package
+
+# Cross-builds desktop/bin/bifrost-quick.exe (Windows needs no cgo).
+desktop-build-windows: desktop-check-wails desktop-install
+	@echo "Building desktop app for Windows amd64..."
+	@cd desktop && $(WAILS3) build GOOS=windows ARCH=amd64
+
+# The nofynetray tag compiles out the client's own tray (see desktop/Taskfile.yml).
+desktop-test:
+	@cd desktop/frontend && npm run build
+	@cd desktop && go test -tags nofynetray ./...
 
 desktop-install:
 	@echo "Installing Wails frontend dependencies..."
@@ -361,11 +369,13 @@ help:
 	@echo "  make build-openwrt-mips  - Build for MIPS (big/little endian)"
 	@echo "  make build-openwrt-arm   - Build for ARM (v6, v7, arm64)"
 	@echo ""
-	@echo "Desktop (Wails):"
-	@echo "  make desktop-dev        - Start Wails dev server"
-	@echo "  make desktop-build      - Build for current platform"
-	@echo "  make desktop-build-all  - Build for all platforms"
-	@echo "  make desktop-install    - Install frontend dependencies"
+	@echo "Desktop (Wails v3):"
+	@echo "  make desktop-dev            - Start Wails dev mode"
+	@echo "  make desktop-build          - Build for current platform (desktop/bin)"
+	@echo "  make desktop-package        - Package for current platform (.app on macOS)"
+	@echo "  make desktop-build-windows  - Cross-build the Windows .exe"
+	@echo "  make desktop-test           - Run desktop Go tests"
+	@echo "  make desktop-install        - Install frontend dependencies"
 	@echo ""
 	@echo "Mobile (React Native):"
 	@echo "  make mobile-install     - Install dependencies"

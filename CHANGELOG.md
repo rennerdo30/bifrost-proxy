@@ -69,6 +69,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping the variable set
 
 ### Changed
+- The desktop app (Bifrost Quick Access) moved from Wails v2 to Wails v3.1.
+  It now draws its own system tray (Show, Connect/Disconnect, Open Web
+  Dashboard, Quit; labels follow the system language, English or German),
+  closing the window hides it to the tray instead of quitting, and a second
+  launch focuses the running window instead of starting another client. The
+  client's own fyne.io/systray tray is turned off in the desktop app and
+  compiled out with the new `nofynetray` build tag, because the two cannot be
+  linked into one macOS binary. Builds go through `wails3` and
+  `desktop/Taskfile.yml` (`make desktop-build`, `make desktop-package`,
+  `make desktop-build-windows`); output moved from `desktop/build/bin/` to
+  `desktop/bin/`
 - Toolchain and dependencies upgraded to current releases: Go 1.27.4 (module
   `go` directive 1.27.4), Node.js 26 LTS in CI, Docker images on
   `golang:1.27-alpine`, `node:26-alpine` and `alpine:3.24`, golangci-lint

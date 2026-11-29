@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Bifrost Quick Access
+Comment=Quick access GUI for the Bifrost proxy client
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/bifrost-quick %u
+Terminal=false
+Type=Application
+Icon=bifrost-quick
+Categories=Utility;
+StartupWMClass=bifrost-quick
+
+ 

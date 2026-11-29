@@ -301,13 +301,25 @@ jobs:
           npm ci
           npm run build
 
+      # Wails v3 links GTK 3 and WebKitGTK 4.1 through cgo on Linux.
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      # nofynetray compiles out the client's fyne.io/systray adapter: the app
+      # draws its own tray through Wails (see desktop/Taskfile.yml).
       - name: Build desktop module
         working-directory: desktop
-        run: go build ./...
+        run: go build -tags nofynetray ./...
 
       - name: Vet desktop module
         working-directory: desktop
-        run: go vet ./...
+        run: go vet -tags nofynetray ./...
+
+      - name: Test desktop module
+        working-directory: desktop
+        run: go test -tags nofynetray ./...
 
       # A tidy go.sum is the specific thing that broke: the module compiled
       # locally for anyone with a warm module cache and failed from clean.

@@ -81,3 +81,7 @@ docs/node_modules
 /hashpw
 # Built desktop binary (audit: a compiled 15 MB artifact does not belong in git)
 desktop/desktop
+# Wails v3 build output, task cache and generated (unused) bindings
+desktop/bin/
+desktop/.task/
+desktop/frontend/bindings/
