@@ -11,13 +11,6 @@ const (
 	// failure before the Service Control Manager resets its failure count.
 	windowsRecoveryResetPeriod = 24 * time.Hour
 
-	// windowsStopTimeout bounds how long uninstall waits for the service to
-	// reach the stopped state before deleting it.
-	windowsStopTimeout = 30 * time.Second
-
-	// windowsStopPollInterval is how often uninstall re-queries the state.
-	windowsStopPollInterval = 250 * time.Millisecond
-
 	// windowsDefaultSDDL is the Windows default service DACL: SYSTEM and
 	// Administrators manage the service, interactive and service users may
 	// only query it.

@@ -13,6 +13,15 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
+const (
+	// windowsStopTimeout bounds how long uninstall waits for the service to
+	// reach the stopped state before deleting it.
+	windowsStopTimeout = 30 * time.Second
+
+	// windowsStopPollInterval is how often uninstall re-queries the state.
+	windowsStopPollInterval = 250 * time.Millisecond
+)
+
 // installWindowsService registers the service with the Service Control
 // Manager: automatic (delayed) start, restart on failure, and optionally a
 // DACL that lets interactive users start and stop it.
@@ -25,7 +34,7 @@ func installWindowsService(cfg Config) error {
 	}
 	defer m.Disconnect() //nolint:errcheck // best-effort handle release
 
-	if existing, err := m.OpenService(spec.Name); err == nil {
+	if existing, openErr := m.OpenService(spec.Name); openErr == nil {
 		existing.Close() //nolint:errcheck,gosec // best-effort handle release
 		return fmt.Errorf("service %s is already installed", spec.Name)
 	}
@@ -126,8 +135,8 @@ func stopAndWait(s *mgr.Service) error {
 		return nil
 	}
 	if status.State != svc.StopPending {
-		if _, err := s.Control(svc.Stop); err != nil {
-			return fmt.Errorf("stop service: %w", err)
+		if _, ctlErr := s.Control(svc.Stop); ctlErr != nil {
+			return fmt.Errorf("stop service: %w", ctlErr)
 		}
 	}
 	deadline := time.Now().Add(windowsStopTimeout)
