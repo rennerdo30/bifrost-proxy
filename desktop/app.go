@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/rennerdo30/bifrost-proxy/internal/client"
 	"github.com/rennerdo30/bifrost-proxy/internal/config"
@@ -25,6 +26,14 @@ import (
 // the configured Bifrost server. The frontend polls GetStatus, so the probe has
 // to fail fast rather than inherit the client's much longer dial timeout.
 const serverProbeTimeout = 2 * time.Second
+
+// shutdownTimeout bounds how long stopping the embedded client may take when
+// the app exits.
+const shutdownTimeout = 30 * time.Second
+
+// defaultAPIListen is the client API address the GUI uses when the config does
+// not set one. The API also serves the web dashboard.
+const defaultAPIListen = "127.0.0.1:7383"
 
 // App struct holds the application state and provides methods
 // that are exposed to the frontend via Wails bindings.
@@ -39,6 +48,17 @@ type App struct {
 	client     *client.Client
 	clientCfg  *config.ClientConfig
 	configPath string
+
+	// Service mode: when the client runs as an installed OS service, the GUI
+	// drives that service instead of embedding a client. remote is non-nil
+	// exactly in service mode.
+	svc    serviceController
+	remote *remoteClient
+
+	// Wails handles, set by attach before the app runs. Nil in unit tests.
+	wailsApp *application.App
+	window   *application.WebviewWindow
+	tray     *trayController
 }
 
 // StatusResponse represents the client status from the API.
@@ -124,7 +144,28 @@ func NewApp() *App {
 	}
 }
 
-// startup is called when the app starts.
+// attach stores the Wails application and main window so bound methods can
+// show the window or quit the app.
+func (a *App) attach(app *application.App, window *application.WebviewWindow) {
+	a.wailsApp = app
+	a.window = window
+}
+
+// ServiceStartup is called by Wails when the application starts.
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error { //nolint:unparam // signature fixed by the Wails service interface
+	a.startup(ctx)
+	return nil
+}
+
+// ServiceShutdown is called by Wails when the application exits.
+func (a *App) ServiceShutdown() error {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	a.shutdown(ctx)
+	return nil
+}
+
+// startup loads preferences and starts (or prepares) the embedded client.
 func (a *App) startup(ctx context.Context) {
 	a.ctx, a.cancel = context.WithCancel(ctx)
 	a.loadPreferences()
@@ -135,7 +176,9 @@ func (a *App) startup(ctx context.Context) {
 	// settings toggle and never read; it now controls whether the client is
 	// started at launch (the default preference is true, matching the app's
 	// previous unconditional behavior).
-	if a.preferences.AutoConnect {
+	if ctl := newServiceControllerFn(clientServiceName); ctl.Installed() {
+		a.initServiceMode(ctl)
+	} else if a.preferences.AutoConnect {
 		if err := a.initClient(); err != nil {
 			slog.Error("failed to initialize client", "error", err)
 			// Continue anyway - user can configure via settings
@@ -145,6 +188,10 @@ func (a *App) startup(ctx context.Context) {
 			slog.Error("failed to initialize client", "error", err)
 		}
 		slog.Info("auto-connect disabled; client loaded but not started")
+	}
+
+	if a.tray != nil {
+		go a.tray.run(a.ctx)
 	}
 
 	slog.Info("bifrost quick access started")
@@ -168,20 +215,42 @@ func (a *App) shutdown(ctx context.Context) {
 	slog.Info("bifrost quick access shutdown")
 }
 
-// showQuickAccess restores the Wails window from the process tray. Without
-// this override the core client's Quick Access item opened the web dashboard,
-// leaving a StartHidden desktop window with no tray path back to its UI.
+// showQuickAccess restores the main window from the tray (or from a second
+// launch) and brings it to the front.
 func (a *App) showQuickAccess() {
-	if a.ctx == nil {
+	if a.window == nil {
 		return
 	}
-	wailsruntime.WindowUnminimise(a.ctx)
-	wailsruntime.WindowShow(a.ctx)
+	a.window.UnMinimise()
+	a.window.Show()
+	a.window.Focus()
 }
 
 func (a *App) configureDesktopClient(c *client.Client) {
 	c.SetConfigPath(a.configPath)
-	c.SetOpenQuickHandler(a.showQuickAccess)
+}
+
+// newServiceControllerFn builds the service controller; replaced in tests.
+var newServiceControllerFn = newServiceController
+
+// serviceMode reports whether the GUI drives an installed client service.
+func (a *App) serviceMode() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.remote != nil
+}
+
+// prepareClientConfig applies the settings the desktop app relies on to a
+// loaded client config: the API must be on (it serves the web dashboard), and
+// the client's own fyne tray stays off because the app draws its own tray
+// through Wails. Two trays in one process would also fight over the macOS
+// main thread.
+func prepareClientConfig(cfg *config.ClientConfig) {
+	cfg.API.Enabled = true
+	if cfg.API.Listen == "" {
+		cfg.API.Listen = defaultAPIListen
+	}
+	cfg.Tray.Enabled = false
 }
 
 // initClient initializes and starts the embedded proxy client.
@@ -206,12 +275,7 @@ func (a *App) initClient() error {
 		cfg = config.DefaultClientConfig()
 	}
 
-	// Ensure API server is enabled for the desktop app
-	cfg.API.Enabled = true
-	if cfg.API.Listen == "" {
-		cfg.API.Listen = "127.0.0.1:7383"
-	}
-
+	prepareClientConfig(&cfg)
 	a.clientCfg = &cfg
 
 	slog.Info("client config loaded",
@@ -263,10 +327,7 @@ func (a *App) initClientStopped() error {
 		slog.Warn("failed to load config file, using defaults", "error", err)
 		cfg = config.DefaultClientConfig()
 	}
-	cfg.API.Enabled = true
-	if cfg.API.Listen == "" {
-		cfg.API.Listen = "127.0.0.1:7383"
-	}
+	prepareClientConfig(&cfg)
 	a.clientCfg = &cfg
 
 	c, err := client.New(a.clientCfg)
@@ -341,6 +402,9 @@ func (a *App) createDefaultConfig() string {
 
 // Connect establishes connection to the Bifrost server.
 func (a *App) Connect() error {
+	if a.serviceMode() {
+		return a.serviceConnect()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -362,6 +426,9 @@ func (a *App) Connect() error {
 
 // Disconnect disconnects from the Bifrost server.
 func (a *App) Disconnect() error {
+	if a.serviceMode() {
+		return a.svc.Stop()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -385,6 +452,9 @@ func (a *App) Disconnect() error {
 // configuration alone claimed a working tunnel that might not exist. The traffic
 // figures come from the client's live counters for the same reason.
 func (a *App) GetStatus() (*StatusResponse, error) {
+	if a.serviceMode() {
+		return a.serviceStatus(), nil
+	}
 	// Snapshot the shared state under the lock, then release it: the
 	// reachability probe below performs a network dial and must not block
 	// Connect/Disconnect or any other writer while it runs.
@@ -458,6 +528,17 @@ func (a *App) GetStatus() (*StatusResponse, error) {
 
 // GetServers returns the list of configured servers.
 func (a *App) GetServers() ([]ServerInfo, error) {
+	// In service mode, refresh the list from the service and take the
+	// selected server's reachability from its status.
+	serviceMode := a.serviceMode()
+	var serviceState *StatusResponse
+	if serviceMode {
+		a.mu.Lock()
+		a.syncRemoteConfigLocked()
+		a.mu.Unlock()
+		serviceState = a.serviceStatus()
+	}
+
 	// Snapshot under the lock, probe outside it: the reachability dial below
 	// must not block Connect/Disconnect or any other writer while it runs.
 	a.mu.RLock()
@@ -485,7 +566,14 @@ func (a *App) GetServers() ([]ServerInfo, error) {
 	// for an unreachable upstream. Only the selected entry is probed (one
 	// bounded dial per call); the rest are reported as available.
 	activeStatus := "available"
-	if c != nil && c.Running() && activeAddress != "" {
+	if serviceMode {
+		if serviceState.Status == "running" && activeAddress != "" {
+			activeStatus = "disconnected"
+			if serviceState.ServerConnected {
+				activeStatus = "connected"
+			}
+		}
+	} else if c != nil && c.Running() && activeAddress != "" {
 		if ctx == nil {
 			ctx = context.Background()
 		}
@@ -540,6 +628,18 @@ func (a *App) GetServers() ([]ServerInfo, error) {
 // persists the choice — mutating only the config used to leave every future
 // dial on the old upstream while the UI displayed the new one.
 func (a *App) SelectServer(serverName string) error {
+	if a.serviceMode() {
+		ctx, cancel := a.apiContext()
+		defer cancel()
+		if err := a.remote.SelectServer(ctx, serverName); err != nil {
+			return fmt.Errorf("select server: %w", err)
+		}
+		a.mu.Lock()
+		a.preferences.DefaultServer = serverName
+		a.mu.Unlock()
+		slog.Info("selected server", "server", serverName, "service_mode", true)
+		return nil
+	}
 	a.mu.Lock()
 	if a.clientCfg == nil {
 		a.mu.Unlock()
@@ -589,11 +689,9 @@ func (a *App) SelectServer(serverName string) error {
 	a.clientCfg.Server.Password = selectedServer.Password
 	a.preferences.DefaultServer = serverName
 
-	if a.configPath != "" {
-		if err := config.Save(a.configPath, a.clientCfg); err != nil {
-			slog.Error("failed to save config after server selection", "error", err)
-			return fmt.Errorf("failed to save config: %w", err)
-		}
+	if err := a.persistConfigLocked(); err != nil {
+		slog.Error("failed to save config after server selection", "error", err)
+		return fmt.Errorf("failed to save config: %w", err)
 	}
 
 	slog.Info("selected server", "server", serverName, "address", selectedServer.Address)
@@ -604,6 +702,7 @@ func (a *App) SelectServer(serverName string) error {
 func (a *App) AddServer(server *ServerConfig) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.syncRemoteConfigLocked()
 
 	if a.clientCfg == nil {
 		return fmt.Errorf("config not loaded")
@@ -615,6 +714,9 @@ func (a *App) AddServer(server *ServerConfig) error {
 
 	if server.Address == "" {
 		return fmt.Errorf("server address is required")
+	}
+	if _, _, err := net.SplitHostPort(server.Address); err != nil {
+		return fmt.Errorf("server address must be host:port (for example proxy.example.com:7080): %w", err)
 	}
 
 	// Check for duplicate names
@@ -663,11 +765,9 @@ func (a *App) AddServer(server *ServerConfig) error {
 	}
 
 	// Save config
-	if a.configPath != "" {
-		if err := config.Save(a.configPath, a.clientCfg); err != nil {
-			slog.Error("failed to save config after adding server", "error", err)
-			return fmt.Errorf("failed to save config: %w", err)
-		}
+	if err := a.persistConfigLocked(); err != nil {
+		slog.Error("failed to save config after adding server", "error", err)
+		return fmt.Errorf("failed to save config: %w", err)
 	}
 
 	slog.Info("added server", "name", server.Name, "address", server.Address)
@@ -678,6 +778,7 @@ func (a *App) AddServer(server *ServerConfig) error {
 func (a *App) UpdateServer(originalName string, server *ServerConfig) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.syncRemoteConfigLocked()
 
 	if a.clientCfg == nil {
 		return fmt.Errorf("config not loaded")
@@ -689,6 +790,9 @@ func (a *App) UpdateServer(originalName string, server *ServerConfig) error {
 
 	if server.Address == "" {
 		return fmt.Errorf("server address is required")
+	}
+	if _, _, err := net.SplitHostPort(server.Address); err != nil {
+		return fmt.Errorf("server address must be host:port (for example proxy.example.com:7080): %w", err)
 	}
 
 	// Find the server by original name
@@ -746,11 +850,9 @@ func (a *App) UpdateServer(originalName string, server *ServerConfig) error {
 	}
 
 	// Save config
-	if a.configPath != "" {
-		if err := config.Save(a.configPath, a.clientCfg); err != nil {
-			slog.Error("failed to save config after updating server", "error", err)
-			return fmt.Errorf("failed to save config: %w", err)
-		}
+	if err := a.persistConfigLocked(); err != nil {
+		slog.Error("failed to save config after updating server", "error", err)
+		return fmt.Errorf("failed to save config: %w", err)
 	}
 
 	slog.Info("updated server", "original_name", originalName, "new_name", server.Name)
@@ -761,6 +863,7 @@ func (a *App) UpdateServer(originalName string, server *ServerConfig) error {
 func (a *App) DeleteServer(serverName string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.syncRemoteConfigLocked()
 
 	if a.clientCfg == nil {
 		return fmt.Errorf("config not loaded")
@@ -805,11 +908,9 @@ func (a *App) DeleteServer(serverName string) error {
 	}
 
 	// Save config
-	if a.configPath != "" {
-		if err := config.Save(a.configPath, a.clientCfg); err != nil {
-			slog.Error("failed to save config after deleting server", "error", err)
-			return fmt.Errorf("failed to save config: %w", err)
-		}
+	if err := a.persistConfigLocked(); err != nil {
+		slog.Error("failed to save config after deleting server", "error", err)
+		return fmt.Errorf("failed to save config: %w", err)
 	}
 
 	slog.Info("deleted server", "name", serverName)
@@ -820,6 +921,7 @@ func (a *App) DeleteServer(serverName string) error {
 func (a *App) SetDefaultServer(serverName string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.syncRemoteConfigLocked()
 
 	if a.clientCfg == nil {
 		return fmt.Errorf("config not loaded")
@@ -841,11 +943,9 @@ func (a *App) SetDefaultServer(serverName string) error {
 	}
 
 	// Save config
-	if a.configPath != "" {
-		if err := config.Save(a.configPath, a.clientCfg); err != nil {
-			slog.Error("failed to save config after setting default server", "error", err)
-			return fmt.Errorf("failed to save config: %w", err)
-		}
+	if err := a.persistConfigLocked(); err != nil {
+		slog.Error("failed to save config after setting default server", "error", err)
+		return fmt.Errorf("failed to save config: %w", err)
 	}
 
 	slog.Info("set default server", "name", serverName)
@@ -858,7 +958,9 @@ func (a *App) GetQuickSettings() (*QuickSettings, error) {
 	defer a.mu.RUnlock()
 
 	vpnEnabled := false
-	if a.client != nil {
+	if a.remote != nil {
+		vpnEnabled = a.serviceStatus().VPNEnabled
+	} else if a.client != nil {
 		if vpnMgr := a.client.VPNManager(); vpnMgr != nil {
 			vpnEnabled = vpnMgr.Status().Status == vpn.StatusConnected
 		}
@@ -891,7 +993,9 @@ func (a *App) UpdateQuickSettings(settings *QuickSettings) error {
 	a.mu.RLock()
 	c := a.client
 	a.mu.RUnlock()
-	if c != nil {
+	if a.serviceMode() {
+		currentlyEnabled = a.serviceStatus().VPNEnabled
+	} else if c != nil {
 		if vpnMgr := c.VPNManager(); vpnMgr != nil {
 			currentlyEnabled = vpnMgr.Status().Status == vpn.StatusConnected
 		}
@@ -907,6 +1011,13 @@ func (a *App) UpdateQuickSettings(settings *QuickSettings) error {
 
 // EnableVPN enables the VPN mode.
 func (a *App) EnableVPN() error {
+	if a.serviceMode() {
+		if err := a.serviceSetVPN(true); err != nil {
+			return err
+		}
+		slog.Info("VPN enabled", "service_mode", true)
+		return nil
+	}
 	// Full lock: enabling the VPN mutates shared state (the VPN manager and
 	// preferences); an RLock here allowed concurrent mutation.
 	a.mu.Lock()
@@ -931,6 +1042,13 @@ func (a *App) EnableVPN() error {
 
 // DisableVPN disables the VPN mode.
 func (a *App) DisableVPN() error {
+	if a.serviceMode() {
+		if err := a.serviceSetVPN(false); err != nil {
+			return err
+		}
+		slog.Info("VPN disabled", "service_mode", true)
+		return nil
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -954,7 +1072,7 @@ func (a *App) DisableVPN() error {
 // OpenWebDashboard opens the web dashboard in the default browser.
 func (a *App) OpenWebDashboard() error {
 	// Use the API listen address if configured (API server serves the Web UI)
-	url := "http://127.0.0.1:7383"
+	url := "http://" + defaultAPIListen
 	if a.clientCfg != nil && a.clientCfg.API.Listen != "" {
 		url = "http://" + a.clientCfg.API.Listen
 	}
@@ -984,14 +1102,18 @@ func (a *App) Quit() error {
 	a.savePreferences()
 	// Actually quit. The old body saved preferences and returned — the
 	// dashboard's Quit control was a no-op.
-	if a.ctx != nil {
-		wailsruntime.Quit(a.ctx)
+	if a.wailsApp != nil {
+		a.wailsApp.Quit()
 	}
 	return nil
 }
 
 // IsConnected returns whether we're connected to the server.
 func (a *App) IsConnected() bool {
+	if a.serviceMode() {
+		running, err := a.svc.Running()
+		return err == nil && running
+	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
@@ -1021,6 +1143,11 @@ func (a *App) GetProxyAddresses() map[string]string {
 
 // GetProxySettings returns the current proxy settings.
 func (a *App) GetProxySettings() (*ProxySettings, error) {
+	if a.serviceMode() {
+		a.mu.Lock()
+		a.syncRemoteConfigLocked()
+		a.mu.Unlock()
+	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
@@ -1057,6 +1184,7 @@ func (a *App) GetProxySettings() (*ProxySettings, error) {
 func (a *App) UpdateProxySettings(settings *ProxySettings) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.syncRemoteConfigLocked()
 
 	if a.clientCfg == nil {
 		return fmt.Errorf("config not loaded")
@@ -1075,19 +1203,24 @@ func (a *App) UpdateProxySettings(settings *ProxySettings) error {
 	}
 
 	// Save the updated config
-	if a.configPath != "" {
-		if err := config.Save(a.configPath, a.clientCfg); err != nil {
-			slog.Error("failed to save config", "error", err)
-			return fmt.Errorf("failed to save config: %w", err)
-		}
-		slog.Info("proxy settings saved", "path", a.configPath)
+	if err := a.persistProxyLocked(); err != nil {
+		slog.Error("failed to save config", "error", err)
+		return fmt.Errorf("failed to save config: %w", err)
 	}
+	slog.Info("proxy settings saved", "service_mode", a.remote != nil, "path", a.configPath)
 
 	return nil
 }
 
 // RestartClient restarts the embedded client with the updated configuration.
 func (a *App) RestartClient() error {
+	if a.serviceMode() {
+		if err := a.serviceRestart(); err != nil {
+			return err
+		}
+		slog.Info("client service restarted")
+		return nil
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -1105,11 +1238,7 @@ func (a *App) RestartClient() error {
 		if err := config.LoadAndValidate(a.configPath, &cfg); err != nil {
 			slog.Warn("failed to reload config, using current", "error", err)
 		} else {
-			// Ensure API stays enabled
-			cfg.API.Enabled = true
-			if cfg.API.Listen == "" {
-				cfg.API.Listen = "127.0.0.1:7383"
-			}
+			prepareClientConfig(&cfg)
 			a.clientCfg = &cfg
 		}
 	}

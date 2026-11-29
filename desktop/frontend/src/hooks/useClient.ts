@@ -1,35 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-
-// Wails runtime types
-declare global {
-  interface Window {
-    go: {
-      main: {
-        App: {
-          Connect: () => Promise<void>;
-          Disconnect: () => Promise<void>;
-          GetStatus: () => Promise<StatusResponse>;
-          GetServers: () => Promise<ServerInfo[]>;
-          SelectServer: (name: string) => Promise<void>;
-          AddServer: (server: ServerConfig) => Promise<void>;
-          UpdateServer: (originalName: string, server: ServerConfig) => Promise<void>;
-          DeleteServer: (name: string) => Promise<void>;
-          SetDefaultServer: (name: string) => Promise<void>;
-          GetQuickSettings: () => Promise<QuickSettings>;
-          UpdateQuickSettings: (settings: QuickSettings) => Promise<void>;
-          GetProxySettings: () => Promise<ProxySettings>;
-          UpdateProxySettings: (settings: ProxySettings) => Promise<void>;
-          RestartClient: () => Promise<void>;
-          EnableVPN: () => Promise<void>;
-          DisableVPN: () => Promise<void>;
-          OpenWebDashboard: () => Promise<void>;
-          Quit: () => Promise<void>;
-          IsConnected: () => Promise<boolean>;
-        };
-      };
-    };
-  }
-}
+import { Call } from '@wailsio/runtime';
 
 export interface StatusResponse {
   status: string;
@@ -93,10 +63,26 @@ export interface ProxySettings {
  * deriving the button from reachability alone made it offer "Connect" while
  * Connect was a no-op on the already-running client.
  */
+/**
+ * How the GUI runs the client: 'embedded' runs it inside the app, 'service'
+ * controls the installed Bifrost client service (Connect/Disconnect start and
+ * stop the service).
+ */
+export type ClientMode = 'embedded' | 'service';
+
 export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected' | 'unreachable' | 'error' | 'offline';
 
-// Check if we're running in Wails or browser dev mode
-const isWails = () => typeof window !== 'undefined' && window.go !== undefined;
+// Running inside the Wails webview (WebView2 on Windows, WKWebView on macOS,
+// WebKitGTK on Linux) rather than in a plain browser during frontend dev.
+interface WebviewHost {
+  chrome?: { webview?: unknown };
+  webkit?: { messageHandlers?: unknown };
+}
+const isWails = () => {
+  if (typeof window === 'undefined') return false;
+  const host = window as unknown as WebviewHost;
+  return host.chrome?.webview !== undefined || host.webkit?.messageHandlers !== undefined;
+};
 
 // Mock API for development in browser
 const mockAPI = {
@@ -149,10 +135,23 @@ const mockAPI = {
   OpenWebDashboard: async () => { window.open('http://127.0.0.1:3129', '_blank'); },
   Quit: async () => { if (import.meta.env.DEV) console.log('Mock: Quit'); },
   IsConnected: async () => false,
+  GetMode: async (): Promise<ClientMode> => 'embedded',
 };
 
+type AppAPI = typeof mockAPI;
+
+// Fully qualified Go type the methods are bound on: package main, type App.
+const BOUND_TYPE = 'main.App';
+
+// Calls the Go App methods by name through the Wails v3 runtime. The mock API
+// above is the single source of the method signatures.
+const wailsAPI = new Proxy({} as AppAPI, {
+  get: (_target, method: string) =>
+    (...args: unknown[]) => Call.ByName(`${BOUND_TYPE}.${method}`, ...args),
+});
+
 // Get the API (real or mock)
-const getAPI = () => isWails() ? window.go.main.App : mockAPI;
+const getAPI = (): AppAPI => isWails() ? wailsAPI : mockAPI;
 
 export function useClient() {
   const [status, setStatus] = useState<StatusResponse | null>(null);
@@ -165,8 +164,16 @@ export function useClient() {
   const [restarting, setRestarting] = useState(false);
   const [vpnToggling, setVpnToggling] = useState(false);
   const [serverSwitching, setServerSwitching] = useState(false);
+  const [mode, setMode] = useState<ClientMode>('embedded');
 
   const api = getAPI();
+
+  // The mode is fixed for the app's lifetime; read it once.
+  useEffect(() => {
+    api.GetMode()
+      .then((m) => setMode(m === 'service' ? 'service' : 'embedded'))
+      .catch(() => setMode('embedded'));
+  }, [api]);
 
   // Fetch status
   const refreshStatus = useCallback(async () => {
@@ -431,6 +438,7 @@ export function useClient() {
     restarting,
     vpnToggling,
     serverSwitching,
+    mode,
     connect,
     disconnect,
     selectServer,

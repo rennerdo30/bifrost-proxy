@@ -1,0 +1,177 @@
+name: Windows Installer
+
+# Builds the NSIS setup (client + server services, optional Bifrost Quick
+# Access) and runs the full install/upgrade/uninstall lifecycle test on a
+# disposable runner. release.yml calls it with a version to attach the setup
+# to a GitHub release.
+
+on:
+  pull_request:
+    paths:
+      - 'packaging/windows/**'
+      - 'desktop/**'
+      - 'cmd/**'
+      - 'internal/service/**'
+      - 'internal/client/**'
+      - 'internal/config/**'
+      - '.github/workflows/windows-installer.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'packaging/windows/**'
+      - 'desktop/**'
+      - 'cmd/**'
+      - 'internal/service/**'
+      - '.github/workflows/windows-installer.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Release version (tag, e.g. v1.2.3)'
+        required: true
+        type: string
+      upload-release:
+        description: 'Attach the setup to the GitHub release named by version'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.27.4'
+  NODE_VERSION: '26'
+  WAILS_VERSION: 'v3.1.0'
+
+jobs:
+  installer:
+    name: Build & test Windows installer
+    runs-on: windows-latest
+    permissions:
+      contents: write # release upload only; PR runs have read-only tokens
+    env:
+      # Optional Azure Artifact Signing (formerly Trusted Signing). The signing
+      # steps run only when these secrets are configured.
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+      SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+      SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # git describe for the version
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            web/server/package-lock.json
+            web/client/package-lock.json
+            desktop/frontend/package-lock.json
+
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
+
+      - name: Fetch pinned NSIS
+        id: nsis
+        shell: pwsh
+        run: |
+          $makensis = & packaging/windows/fetch-nsis.ps1 -Destination "$env:RUNNER_TEMP\nsis"
+          "makensis=$makensis" >> $env:GITHUB_OUTPUT
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $v = '${{ inputs.version }}'
+          if (!$v) { $v = "0.0.0-ci.${{ github.run_number }}" }
+          "version=$($v.TrimStart('v'))" >> $env:GITHUB_OUTPUT
+
+      - name: Build binaries
+        shell: pwsh
+        run: packaging/windows/package.ps1 -Version '${{ steps.version.outputs.version }}' -BinariesOnly
+
+      - name: Sign binaries
+        if: env.AZURE_CLIENT_ID != '' && env.SIGNING_PROFILE != ''
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ env.AZURE_TENANT_ID }}
+          azure-client-id: ${{ env.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ env.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ env.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist\installer\bin
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Build setup
+        shell: pwsh
+        run: >-
+          packaging/windows/package.ps1
+          -Version '${{ steps.version.outputs.version }}'
+          -BinDir dist/installer/bin
+          -MakeNsis '${{ steps.nsis.outputs.makensis }}'
+
+      - name: Sign setup
+        if: env.AZURE_CLIENT_ID != '' && env.SIGNING_PROFILE != ''
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ env.AZURE_TENANT_ID }}
+          azure-client-id: ${{ env.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ env.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ env.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\installer\Bifrost-${{ steps.version.outputs.version }}-setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $setup = "dist/installer/Bifrost-${{ steps.version.outputs.version }}-setup.exe"
+          $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path -Leaf $setup)" | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii
+          Write-Host "SHA-256 $hash"
+
+      - name: Installer lifecycle test
+        shell: pwsh
+        run: >-
+          packaging/windows/test-installer.ps1
+          -Setup 'dist/installer/Bifrost-${{ steps.version.outputs.version }}-setup.exe'
+          -Version '${{ steps.version.outputs.version }}'
+
+      - name: Upload setup artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bifrost-windows-setup
+          path: |
+            dist/installer/Bifrost-*-setup.exe
+            dist/installer/Bifrost-*-setup.exe.sha256
+          if-no-files-found: error
+
+      - name: Attach setup to the release
+        if: inputs.upload-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $setup = "dist/installer/Bifrost-${{ steps.version.outputs.version }}-setup.exe"
+          gh release upload '${{ inputs.version }}' $setup "$setup.sha256" --clobber

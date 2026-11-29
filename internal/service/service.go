@@ -42,6 +42,10 @@ type Config struct {
 	ConfigPath string
 	// WorkingDir is the working directory for the service
 	WorkingDir string
+	// AllowUserControl lets interactive (signed-in) users start, stop and
+	// query the service without elevation. Windows only; the desktop GUI uses
+	// it to connect and disconnect a client service.
+	AllowUserControl bool
 }
 
 type controlAction string
@@ -449,37 +453,11 @@ func (m *Manager) statusLaunchd() (string, error) {
 // --- Windows ---
 
 func (m *Manager) installWindows() error {
-	// Create service using sc.exe
-	binPath := fmt.Sprintf(`"%s" -c "%s"`, m.config.BinaryPath, m.config.ConfigPath)
-
-	cmd := exec.Command(windowsServiceCommand, "create", m.config.Name, //nolint:gosec // G204: service name and paths are from validated config
-		"binPath=", binPath,
-		"DisplayName=", m.config.Description,
-		"start=", "auto")
-
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("create service: %w\n%s", err, string(out))
-	}
-
-	// Set description
-	_ = exec.Command(windowsServiceCommand, "description", m.config.Name, m.config.Description).Run() //nolint:errcheck,gosec // G204: service name from config; best effort description set
-
-	slog.Info("service installed", "name", m.config.Name, "start_command", "sc start "+m.config.Name)
-	return nil
+	return installWindowsService(m.config)
 }
 
 func (m *Manager) uninstallWindows() error {
-	// Stop service (ignore errors)
-	_ = exec.Command(windowsServiceCommand, "stop", m.config.Name).Run() //nolint:errcheck,gosec // G204: service name from config; ignoring error as service may not be running
-
-	// Delete service
-	cmd := exec.Command(windowsServiceCommand, "delete", m.config.Name) //nolint:gosec // G204: service name is from validated config
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("delete service: %w\n%s", err, string(out))
-	}
-
-	slog.Info("service uninstalled", "name", m.config.Name)
-	return nil
+	return uninstallWindowsService(m.config.Name)
 }
 
 func (m *Manager) statusWindows() (string, error) {

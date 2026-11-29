@@ -1,10 +1,11 @@
-//go:build !cgo
+//go:build !cgo || nofynetray
 
 package tray
 
 import "log/slog"
 
-// noopMenuItem is a no-op menu item for builds without CGo.
+// noopMenuItem is a no-op menu item for builds without CGo or with the
+// nofynetray tag.
 type noopMenuItem struct {
 	clickCh chan struct{}
 }

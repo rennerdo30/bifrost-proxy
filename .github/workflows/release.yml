@@ -7,6 +7,7 @@ on:
 
 env:
   GO_VERSION: '1.27.4'
+  WAILS_VERSION: 'v3.1.0'
 
 jobs:
   release:
@@ -99,15 +100,12 @@ jobs:
         include:
           - name: Linux amd64
             os: ubuntu-latest
-            platform: linux/amd64
             output: bifrost-desktop-linux-amd64
           - name: Windows amd64
             os: windows-latest
-            platform: windows/amd64
             output: bifrost-desktop-windows-amd64.exe
           - name: macOS universal
             os: macos-latest
-            platform: darwin/universal
             output: bifrost-desktop-darwin-universal
     runs-on: ${{ matrix.os }}
     permissions:
@@ -134,34 +132,42 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
 
       - name: Install Wails
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.15.0
-
-      - name: Install desktop frontend dependencies
-        working-directory: desktop/frontend
-        run: npm ci
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${{ env.WAILS_VERSION }}
 
       - name: Build desktop (Linux)
         if: runner.os == 'Linux'
         working-directory: desktop
-        run: wails build -platform ${{ matrix.platform }} -tags webkit2_41 -o ${{ matrix.output }}
+        run: wails3 build
 
-      - name: Build desktop (Windows or macOS)
-        if: runner.os != 'Linux'
+      - name: Build desktop (Windows)
+        if: runner.os == 'Windows'
         working-directory: desktop
-        run: wails build -platform ${{ matrix.platform }} -o ${{ matrix.output }}
+        run: wails3 build ARCH=amd64
+
+      - name: Build desktop (macOS)
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: wails3 task darwin:package:universal
 
       - name: Package desktop artifact (Linux)
         if: runner.os == 'Linux'
-        run: tar -C desktop/build/bin -czf bifrost-desktop-linux-amd64.tar.gz ${{ matrix.output }}
+        run: |
+          cp desktop/bin/bifrost-quick ${{ matrix.output }}
+          tar -czf bifrost-desktop-linux-amd64.tar.gz ${{ matrix.output }}
 
       - name: Package desktop artifact (macOS)
         if: runner.os == 'macOS'
         run: |
-          mv desktop/build/bin/bifrost-quick.app desktop/build/bin/bifrost-desktop-darwin-universal.app
-          ditto -c -k --sequesterRsrc --keepParent desktop/build/bin/bifrost-desktop-darwin-universal.app bifrost-desktop-darwin-universal.zip
+          mv desktop/bin/bifrost-quick.app desktop/bin/bifrost-desktop-darwin-universal.app
+          ditto -c -k --sequesterRsrc --keepParent desktop/bin/bifrost-desktop-darwin-universal.app bifrost-desktop-darwin-universal.zip
+
+      - name: Rename desktop artifact (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Copy-Item desktop/bin/bifrost-quick.exe desktop/bin/${{ matrix.output }}
 
       - name: Upload Linux desktop release artifact
         if: runner.os == 'Linux'
@@ -180,4 +186,15 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" "desktop/build/bin/${{ matrix.output }}" --clobber
+        run: gh release upload "${{ github.ref_name }}" "desktop/bin/${{ matrix.output }}" --clobber
+
+  windows-installer:
+    name: Windows installer
+    needs: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/windows-installer.yml
+    with:
+      version: ${{ github.ref_name }}
+      upload-release: true
+    secrets: inherit

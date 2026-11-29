@@ -89,6 +89,7 @@ preference by default and can be switched from the header, with the choice store
 Beyond the browser dashboards there are dedicated frontends in this repository:
 
 - `desktop/` — Wails-based desktop app (Windows, macOS, Linux) with tray integration.
+- `packaging/windows/` — Windows installer (client/server services, optional desktop app).
 - `mobile/` — React Native / Expo app (iOS, Android).
 - `openwrt/` — packaging for running the client on OpenWrt routers.
 
@@ -163,6 +164,10 @@ bifrost-client service status
 sudo bifrost-client service stop
 ```
 
+On Windows, the [installer](docs/src/content/docs/windows-installer.mdx) (`Bifrost-<version>-setup.exe`
+on the releases page) sets up the client and/or server as services and optionally adds the
+Bifrost Quick Access tray app, which then controls the client service.
+
 ---
 
 ## 📖 Documentation
@@ -187,7 +192,7 @@ The rendered version of these docs is at <https://bifrost.docs.renner.dev/>.
 |-------|------------|
 | Server & client | Go 1.27 (Cobra CLI, userspace WireGuard, OpenVPN, TUN) |
 | Web UIs | React 19, TypeScript, Vite, Tailwind CSS (embedded into the binaries) |
-| Desktop app | Wails (Go + web frontend) |
+| Desktop app | Wails v3 (Go + React frontend) |
 | Mobile app | React Native / Expo |
 | Observability | Prometheus metrics, structured JSON logs |
 | Build & release | Make, GoReleaser, Docker, GitHub Actions |

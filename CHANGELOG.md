@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Windows installer (`Bifrost-<version>-setup.exe`, NSIS): installs
+  `bifrost-client` and `bifrost-server`, with an optional client service (on
+  by default), optional server service (off; private networks only, firewall
+  opened for private and domain profiles), optional Bifrost Quick Access app
+  and sign-in autostart. Writes default configs to `C:\ProgramData\Bifrost`,
+  keeps them across upgrades and uninstall, installs the WebView2 Runtime when
+  missing, supports silent installs (`/S /NOGUI /SERVER /UPSTREAM=...`), and
+  is in English and German. CI builds it and runs a full install, upgrade
+  and uninstall test on Windows; releases attach it. Code signing turns on
+  when Azure Artifact Signing secrets are configured
+- Bifrost Quick Access service mode: with the `bifrost-client` service
+  installed, the desktop app controls that service (start/stop, status,
+  servers, VPN, config edits through the API) instead of running a second
+  client
+- `bifrost-client service install --allow-user-control` (Windows) lets
+  signed-in users start and stop the client service without elevation
+- `bifrost-quick --hidden` starts the desktop app in the tray
+- `api.allowed_config_updates` (client): limits which top-level keys API
+  callers may change through `PUT /api/v1/config`, config import and route
+  edits; the Windows installer sets it to `[servers, server, routes]`
 - `bifrost-server service start|stop` and `bifrost-client service start|stop`
   now control an installed systemd, launchd, or Windows service directly. The
   commands preserve the platform tool's exit failure and diagnostic output,
@@ -69,6 +89,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping the variable set
 
 ### Changed
+- Windows service registration now uses the Service Control Manager API
+  instead of `sc.exe`: delayed automatic start, restart on failure (5s, 15s,
+  60s; also on non-crash failures), rollback of a half-created service, and
+  uninstall waits for the service to stop before deleting it
+- A `servers` update through `PUT /api/v1/config` is now applied to the
+  running client, not only written to the config file, and `servers` and
+  `server.address` updates are validated like a config load, so an update can
+  no longer save a file the next start refuses
+- The desktop app (Bifrost Quick Access) moved from Wails v2 to Wails v3.1.
+  It now draws its own system tray (Show, Connect/Disconnect, Open Web
+  Dashboard, Quit; labels follow the system language, English or German),
+  closing the window hides it to the tray instead of quitting, and a second
+  launch focuses the running window instead of starting another client. The
+  client's own fyne.io/systray tray is turned off in the desktop app and
+  compiled out with the new `nofynetray` build tag, because the two cannot be
+  linked into one macOS binary. Builds go through `wails3` and
+  `desktop/Taskfile.yml` (`make desktop-build`, `make desktop-package`,
+  `make desktop-build-windows`); output moved from `desktop/build/bin/` to
+  `desktop/bin/`
 - Toolchain and dependencies upgraded to current releases: Go 1.27.4 (module
   `go` directive 1.27.4), Node.js 26 LTS in CI, Docker images on
   `golang:1.27-alpine`, `node:26-alpine` and `alpine:3.24`, golangci-lint

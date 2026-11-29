@@ -44,6 +44,7 @@ export default defineConfig({
           label: "Clients",
           items: [
             { label: "Desktop Client", slug: "desktop-client" },
+            { label: "Windows Installer", slug: "windows-installer" },
             { label: "Mobile Client", slug: "mobile-client" },
           ],
         },

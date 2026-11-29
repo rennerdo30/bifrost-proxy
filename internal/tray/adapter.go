@@ -1,4 +1,9 @@
-//go:build cgo
+//go:build cgo && !nofynetray
+
+// The fyne.io/systray adapter. The nofynetray build tag swaps it for the no-op
+// adapter so a host that draws its own tray (the Wails v3 desktop app) can link
+// this package: on macOS both define the Objective-C class MenuItem, which is a
+// duplicate-symbol link error.
 
 // Package tray provides system tray integration for Bifrost client.
 package tray

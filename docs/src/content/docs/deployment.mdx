@@ -383,6 +383,10 @@ sudo launchctl load /Library/LaunchDaemons/com.bifrost.client.plist
 > Use `native`, `ldap`, or `oauth` authentication instead.
 > See the [Authentication Guide](authentication.md#system-authentication) for details.
 
+### Installer (recommended)
+
+The [Windows installer](windows-installer) sets up the client and/or server as Windows services, writes a default configuration to `C:\ProgramData\Bifrost`, opens the firewall for the server on private networks, and optionally adds the Bifrost Quick Access tray app. It handles upgrades and uninstalls and supports silent deployment.
+
 ### Manual Installation
 
 1. Download the Windows binary (`bifrost-server.exe` or `bifrost-client.exe`)
@@ -399,23 +403,19 @@ sudo launchctl load /Library/LaunchDaemons/com.bifrost.client.plist
    bifrost-server.exe -c C:\ProgramData\Bifrost\config.yaml
    ```
 
-### Windows Service (NSSM)
+### Windows Service
 
-Use [NSSM](https://nssm.cc/) to run Bifrost as a Windows service:
+Both programs register themselves with the Service Control Manager (run as administrator). The service starts automatically (delayed) and restarts after failures:
 
-```cmd
-# Install as service
-nssm install BifrostServer C:\path\to\bifrost-server.exe -c C:\ProgramData\Bifrost\config.yaml
-
-# Start the service
-nssm start BifrostServer
-
-# Stop the service
-nssm stop BifrostServer
-
-# Remove the service
-nssm remove BifrostServer
+```powershell
+bifrost-server.exe service install -c C:\ProgramData\Bifrost\config.yaml
+bifrost-server.exe service start
+bifrost-server.exe service status
+bifrost-server.exe service stop
+bifrost-server.exe service uninstall
 ```
+
+For the client, `service install --allow-user-control` also lets signed-in users start and stop the service without administrator rights, which Bifrost Quick Access uses to connect and disconnect.
 
 ### Firewall Configuration
 

@@ -1,0 +1,71 @@
+# Bifrost server configuration, written by the Windows installer.
+# The bifrost-server service reads this file. The installer never overwrites
+# it; uninstall keeps it.
+#
+# Safe default: the proxy listens on all interfaces but only accepts clients
+# from loopback and private networks (see access_control), and the installer's
+# firewall rule only opens it on private and domain networks. Add
+# authentication (auth.providers) before widening either.
+
+server:
+  http:
+    listen: ":7080"
+  socks5:
+    listen: ":7180"
+  graceful_period: "30s"
+
+backends:
+  - name: direct
+    type: direct
+    enabled: true
+
+routes:
+  - domains: ["*"]
+    backend: direct
+    priority: 1
+
+auth:
+  providers:
+    - name: default
+      type: none
+      enabled: true
+      priority: 1
+
+access_control:
+  whitelist:
+    - "127.0.0.0/8"
+    - "::1/128"
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+    - "fc00::/7"
+    - "fe80::/10"
+  blacklist: []
+
+# Management API and dashboard: loopback only, with a random token generated
+# by the installer. The token matters even on loopback: clients of this proxy
+# could otherwise reach 127.0.0.1:7082 through it. Sign in to the dashboard
+# with it.
+api:
+  enabled: true
+  listen: "127.0.0.1:7082"
+  token: '@API_TOKEN@'
+
+web_ui:
+  enabled: true
+  listen: "127.0.0.1:7081"
+
+metrics:
+  enabled: false
+
+access_log:
+  enabled: true
+  format: json
+  output: '@LOG_DIR@\server-access.log'
+
+logging:
+  level: info
+  format: text
+  output: '@LOG_DIR@\server.log'
+  max_size_mb: 10
+  max_backups: 5

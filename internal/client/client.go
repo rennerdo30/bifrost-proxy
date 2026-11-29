@@ -3,6 +3,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -868,6 +869,26 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 	if err := validateUpdateKeys(updates); err != nil {
 		return err
 	}
+	if err := checkAllowedUpdateKeys(updates, c.config.API.AllowedConfigUpdates); err != nil {
+		return err
+	}
+	if err := validateServerUpdate(updates["server"]); err != nil {
+		return err
+	}
+
+	// The named server list. It used to be persisted to the YAML but never
+	// applied in memory, so GET /api/v1/servers and server selection kept
+	// using the old list until the next restart. Parsed before anything is
+	// mutated, so a malformed list rejects the whole update.
+	var newServers []config.NamedServer
+	_, serversUpdated := updates["servers"]
+	if serversUpdated {
+		parsed, err := parseServersUpdate(updates["servers"])
+		if err != nil {
+			return err
+		}
+		newServers = parsed
+	}
 
 	// Handle route add/remove operations specially. These pseudo-keys are sent
 	// by the routes CRUD handlers and must mutate c.config.Routes directly.
@@ -924,6 +945,9 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 	}
 
 	// Apply updates to the config
+	if serversUpdated {
+		c.config.Servers = newServers
+	}
 	if server, ok := updates["server"].(map[string]interface{}); ok {
 		if addr, ok := server["address"].(string); ok {
 			c.config.Server.Address = addr
@@ -1513,6 +1537,80 @@ func (c *Client) setSystemProxyEnabled(enabled bool) {
 
 // parseRouteUpdate converts a route map (as sent by the routes CRUD handler)
 // into a config.ClientRouteConfig.
+// checkAllowedUpdateKeys enforces api.allowed_config_updates. The route
+// pseudo-keys count as "routes". An empty allowlist permits every key.
+func checkAllowedUpdateKeys(updates map[string]interface{}, allowed []string) error {
+	if len(allowed) == 0 {
+		return nil
+	}
+	permitted := make(map[string]bool, len(allowed))
+	for _, k := range allowed {
+		permitted[k] = true
+	}
+	for key := range updates {
+		effective := key
+		for _, pseudo := range routePseudoKeys {
+			if key == pseudo {
+				effective = "routes"
+			}
+		}
+		if !permitted[effective] {
+			return fmt.Errorf("config key %q cannot be changed through the API here (api.allowed_config_updates); edit the config file as an administrator", effective)
+		}
+	}
+	return nil
+}
+
+// validateServerUpdate checks a "server" update before anything is applied:
+// an invalid address saved to the file would stop the next start.
+func validateServerUpdate(raw interface{}) error {
+	server, ok := raw.(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	if addr, ok := server["address"].(string); ok && addr != "" {
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			return fmt.Errorf("server address must be host:port: %w", err)
+		}
+	}
+	if proto, ok := server["protocol"].(string); ok && proto != "" && proto != "http" && proto != "socks5" {
+		return fmt.Errorf("server protocol must be 'http' or 'socks5', got %q", proto)
+	}
+	return nil
+}
+
+// parseServersUpdate decodes a "servers" config update (a JSON array of named
+// servers, as sent by PUT /api/v1/config) into the config type.
+func parseServersUpdate(raw interface{}) ([]config.NamedServer, error) {
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid servers payload: %w", err)
+	}
+	var servers []config.NamedServer
+	if err := json.Unmarshal(data, &servers); err != nil {
+		return nil, fmt.Errorf("invalid servers payload: %w", err)
+	}
+	// The same rules ClientConfig.Validate applies at load time, so an API
+	// update can never save a list that stops the next start.
+	names := make(map[string]bool, len(servers))
+	for i, srv := range servers {
+		if srv.Name == "" || srv.Address == "" {
+			return nil, fmt.Errorf("invalid servers payload: entry %d needs a name and an address", i)
+		}
+		if names[srv.Name] {
+			return nil, fmt.Errorf("invalid servers payload: duplicate server name %q", srv.Name)
+		}
+		names[srv.Name] = true
+		if _, _, err := net.SplitHostPort(srv.Address); err != nil {
+			return nil, fmt.Errorf("invalid servers payload: server %q address must be host:port: %w", srv.Name, err)
+		}
+		if srv.Protocol != "" && srv.Protocol != "http" && srv.Protocol != "socks5" {
+			return nil, fmt.Errorf("invalid servers payload: server %q protocol must be 'http' or 'socks5'", srv.Name)
+		}
+	}
+	return servers, nil
+}
+
 func parseRouteUpdate(raw interface{}) (config.ClientRouteConfig, error) {
 	m, ok := raw.(map[string]interface{})
 	if !ok {
