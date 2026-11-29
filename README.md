@@ -89,6 +89,7 @@ preference by default and can be switched from the header, with the choice store
 Beyond the browser dashboards there are dedicated frontends in this repository:
 
 - `desktop/` — Wails-based desktop app (Windows, macOS, Linux) with tray integration.
+- `packaging/windows/` — Windows installer (client/server services, optional desktop app).
 - `mobile/` — React Native / Expo app (iOS, Android).
 - `openwrt/` — packaging for running the client on OpenWrt routers.
 
@@ -162,6 +163,10 @@ sudo bifrost-client service start
 bifrost-client service status
 sudo bifrost-client service stop
 ```
+
+On Windows, the [installer](docs/src/content/docs/windows-installer.mdx) (`Bifrost-<version>-setup.exe`
+on the releases page) sets up the client and/or server as services and optionally adds the
+Bifrost Quick Access tray app, which then controls the client service.
 
 ---
 

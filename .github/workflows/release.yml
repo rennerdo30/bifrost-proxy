@@ -100,15 +100,12 @@ jobs:
         include:
           - name: Linux amd64
             os: ubuntu-latest
-            platform: linux/amd64
             output: bifrost-desktop-linux-amd64
           - name: Windows amd64
             os: windows-latest
-            platform: windows/amd64
             output: bifrost-desktop-windows-amd64.exe
           - name: macOS universal
             os: macos-latest
-            platform: darwin/universal
             output: bifrost-desktop-darwin-universal
     runs-on: ${{ matrix.os }}
     permissions:
@@ -190,3 +187,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.ref_name }}" "desktop/bin/${{ matrix.output }}" --clobber
+
+  windows-installer:
+    name: Windows installer
+    needs: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/windows-installer.yml
+    with:
+      version: ${{ github.ref_name }}
+      upload-release: true
+    secrets: inherit

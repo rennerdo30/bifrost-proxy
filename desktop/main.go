@@ -34,6 +34,10 @@ const (
 	windowMinHeight = 500
 	windowMaxWidth  = 450
 	windowMaxHeight = 700
+
+	// hiddenFlag starts the app in the tray with the window hidden. The
+	// Windows installer's sign-in autostart entry passes it.
+	hiddenFlag = "--hidden"
 )
 
 // backgroundColour is the window background shown before the frontend paints
@@ -91,9 +95,9 @@ func main() {
 		MaxHeight:        windowMaxHeight,
 		BackgroundColour: backgroundColour,
 		URL:              "/",
-		// Honor the persisted Start Minimized preference: the app then starts
-		// in the tray only.
-		Hidden: desktop.preferences.StartMinimized,
+		// Honor the persisted Start Minimized preference and the autostart
+		// flag: the app then starts in the tray only.
+		Hidden: desktop.preferences.StartMinimized || startHidden(os.Args[1:]),
 		Windows: application.WindowsWindow{
 			Theme: application.Dark,
 		},
@@ -120,9 +124,20 @@ func main() {
 
 	desktop.attach(app, window)
 	desktop.setupTray(appIcon)
+	desktop.listenForExitRequest()
 
 	if err := app.Run(); err != nil {
 		slog.Error("failed to start application", "error", err)
 		os.Exit(1)
 	}
+}
+
+// startHidden reports whether the command line asks to start in the tray.
+func startHidden(args []string) bool {
+	for _, a := range args {
+		if a == hiddenFlag {
+			return true
+		}
+	}
+	return false
 }

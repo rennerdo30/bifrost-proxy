@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Windows installer (`Bifrost-<version>-setup.exe`, NSIS): installs
+  `bifrost-client` and `bifrost-server`, with an optional client service (on
+  by default), optional server service (off; private networks only, firewall
+  opened for private and domain profiles), optional Bifrost Quick Access app
+  and sign-in autostart. Writes default configs to `C:\ProgramData\Bifrost`,
+  keeps them across upgrades and uninstall, installs the WebView2 Runtime when
+  missing, supports silent installs (`/S /NOGUI /SERVER /UPSTREAM=...`), and
+  is in English and German. CI builds it and runs a full install, upgrade
+  and uninstall test on Windows; releases attach it. Code signing turns on
+  when Azure Artifact Signing secrets are configured
+- Bifrost Quick Access service mode: with the `bifrost-client` service
+  installed, the desktop app controls that service (start/stop, status,
+  servers, VPN, config edits through the API) instead of running a second
+  client
+- `bifrost-client service install --allow-user-control` (Windows) lets
+  signed-in users start and stop the client service without elevation
+- `bifrost-quick --hidden` starts the desktop app in the tray
 - `bifrost-server service start|stop` and `bifrost-client service start|stop`
   now control an installed systemd, launchd, or Windows service directly. The
   commands preserve the platform tool's exit failure and diagnostic output,
@@ -69,6 +86,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping the variable set
 
 ### Changed
+- Windows service registration now uses the Service Control Manager API
+  instead of `sc.exe`: delayed automatic start, restart on failure (5s, 15s,
+  60s; also on non-crash failures), rollback of a half-created service, and
+  uninstall waits for the service to stop before deleting it
+- A `servers` update through `PUT /api/v1/config` is now applied to the
+  running client, not only written to the config file
 - The desktop app (Bifrost Quick Access) moved from Wails v2 to Wails v3.1.
   It now draws its own system tray (Show, Connect/Disconnect, Open Web
   Dashboard, Quit; labels follow the system language, English or German),

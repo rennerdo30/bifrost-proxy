@@ -1,0 +1,47 @@
+# Bifrost client configuration, written by the Windows installer.
+# The bifrost-client service reads this file. Edit it here, in the web
+# dashboard (http://127.0.0.1:7383) or in Bifrost Quick Access; restart the
+# service (or use Restart Client in the app) after changing listeners.
+# The installer never overwrites this file; uninstall keeps it.
+
+proxy:
+  http:
+    listen: "127.0.0.1:7380"
+  socks5:
+    listen: "127.0.0.1:7381"
+
+# Upstream Bifrost server. If it is empty, requests routed to the server fail
+# until you add one (in Bifrost Quick Access or the web dashboard).
+server:
+  address: '@SERVER_ADDRESS@'
+  protocol: http
+
+routes:
+  - domains: ["localhost", "127.0.0.1", "*.local"]
+    action: direct
+    priority: 100
+  - domains: ["*"]
+    action: server
+    priority: 1
+
+# The local API serves the web dashboard and is how Bifrost Quick Access
+# controls the service. It only listens on loopback.
+api:
+  enabled: true
+  listen: "127.0.0.1:7383"
+
+web_ui:
+  enabled: true
+  listen: "127.0.0.1:7382"
+
+# A service has no desktop, so it never shows a tray icon; Bifrost Quick
+# Access provides the tray.
+tray:
+  enabled: false
+
+logging:
+  level: info
+  format: text
+  output: '@LOG_DIR@\client.log'
+  max_size_mb: 10
+  max_backups: 5

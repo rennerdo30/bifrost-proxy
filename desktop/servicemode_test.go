@@ -264,7 +264,7 @@ func TestEmbeddedModeName(t *testing.T) {
 func TestConfigFlagFromCommandLine(t *testing.T) {
 	cases := map[string]string{
 		`"C:\Program Files\Bifrost\bifrost-client.exe" -c "C:\ProgramData\Bifrost\client.yaml"`: `C:\ProgramData\Bifrost\client.yaml`,
-		`C:\bifrost\bifrost-client.exe --config C:\cfg\client.yaml`:                              `C:\cfg\client.yaml`,
+		`C:\bifrost\bifrost-client.exe --config C:\cfg\client.yaml`:                             `C:\cfg\client.yaml`,
 		`bifrost-client.exe --config="C:\a b\c.yaml"`:                                           `C:\a b\c.yaml`,
 		`bifrost-client.exe -c=client.yaml`:                                                     `client.yaml`,
 		`bifrost-client.exe`:                                                                    "",

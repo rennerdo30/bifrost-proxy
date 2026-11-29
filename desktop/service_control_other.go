@@ -2,6 +2,12 @@
 
 package main
 
+import "errors"
+
+// errServiceUnsupported is returned by the controller on platforms without
+// service-mode support.
+var errServiceUnsupported = errors.New("controlling the client service is not supported on this platform")
+
 // noServiceController is used where service mode is not implemented: the GUI
 // always embeds its own client there.
 type noServiceController struct{}

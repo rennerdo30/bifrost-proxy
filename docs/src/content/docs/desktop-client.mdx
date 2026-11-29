@@ -26,7 +26,7 @@ Download the artifacts attached to a tagged [GitHub release](https://github.com/
 
 | Platform | Artifact |
 |----------|----------|
-| Windows (amd64) | `bifrost-desktop-windows-amd64.exe` |
+| Windows (amd64) | `Bifrost-<version>-setup.exe` ([Windows installer](windows-installer), recommended) or the standalone `bifrost-desktop-windows-amd64.exe` |
 | macOS (Intel + Apple Silicon) | `bifrost-desktop-darwin-universal.zip` |
 | Linux (amd64) | `bifrost-desktop-linux-amd64.tar.gz` |
 
@@ -123,6 +123,23 @@ The desktop app draws its own tray icon through Wails. A left click shows the wi
 
 Closing the window only hides it; use **Quit** to exit. The client's own `tray` YAML section does not apply to the desktop app: the app turns the client's tray off so there is exactly one icon. The standalone `bifrost-client` binary still uses that section.
 
+## Service mode
+
+On Windows, when the `bifrost-client` service is installed (normally by the [Windows installer](windows-installer)), the app does not start a client of its own: both would bind the same proxy ports. It controls the service instead, and shows a **Service** badge next to the title.
+
+| Action | Embedded mode | Service mode |
+|--------|---------------|--------------|
+| Connect / Disconnect | Start / stop the client inside the app | Start / stop the `bifrost-client` service |
+| Status, servers, VPN toggle | The embedded client | The service's local API (`127.0.0.1:7383` by default) |
+| Add / edit / delete servers, proxy ports | Written to the client YAML | Sent with `PUT /api/v1/config`; the service applies and saves them |
+| Restart Client | Recreate the embedded client | Restart the service |
+| Auto-connect | Start the embedded client at launch | Start the service at launch if it is stopped |
+| Quit | Stop the client and exit | Exit the app; the service keeps running |
+
+Starting and stopping the service needs no administrator rights when it was registered with `--allow-user-control`, which the installer does. Editing servers or ports needs the service to be running.
+
+The app finds the service's configuration from the service registration (`-c <path>`) and reads its `api.listen` and `api.token` from it, so a custom API address or token keeps working. On macOS and Linux the app always uses embedded mode.
+
 ## Configuration and preferences
 
 The desktop app uses the normal client YAML. It searches, in order:
@@ -176,7 +193,7 @@ The app forces the local API on because the embedded web dashboard depends on it
 - **Auto-connect off** constructs it stopped; the Connect button performs the first start.
 - **Start minimized** starts the app in the tray with the window hidden. **Show Bifrost** in the tray restores it.
 
-The desktop app does not register itself with Windows Startup, macOS Login Items, systemd, launchd, or XDG autostart. If you need launch-on-login, configure it with your operating system and pass the same working directory/config environment you use for a manual launch.
+The app does not register itself to start at sign-in. The [Windows installer](windows-installer) can add a machine-wide sign-in entry that starts it hidden in the tray (`bifrost-quick.exe --hidden`). Elsewhere, use macOS Login Items, systemd, launchd, or XDG autostart, and pass `--hidden` to start in the tray.
 
 ## Architecture
 

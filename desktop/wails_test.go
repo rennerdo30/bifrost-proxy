@@ -87,3 +87,12 @@ func TestServiceLifecycle(t *testing.T) {
 		t.Error("ServiceShutdown() did not cancel the app context")
 	}
 }
+
+func TestStartHidden(t *testing.T) {
+	if !startHidden([]string{"--foo", hiddenFlag}) {
+		t.Error("startHidden must find the flag")
+	}
+	if startHidden([]string{"--hiddenx"}) || startHidden(nil) {
+		t.Error("startHidden must match exactly")
+	}
+}

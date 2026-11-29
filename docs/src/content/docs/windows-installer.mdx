@@ -1,0 +1,123 @@
+---
+title: "Windows Installer"
+description: "Install Bifrost on Windows as services, with the optional Bifrost Quick Access app"
+---
+
+# Windows Installer
+
+`Bifrost-<version>-setup.exe` installs Bifrost on 64-bit Windows 10 and 11. It installs the `bifrost-client` and `bifrost-server` programs, lets you run either as a Windows service, and optionally adds **Bifrost Quick Access**, the tray app that controls the client service.
+
+Download it from the assets of a tagged [GitHub release](https://github.com/rennerdo30/bifrost-proxy/releases), together with its `.sha256` checksum. The setup is not code-signed yet, so Windows SmartScreen may ask you to confirm that you trust it (**More info → Run anyway**).
+
+## What you can choose
+
+| Component | Default | What it does |
+|-----------|---------|--------------|
+| Bifrost client service | On | Runs the local proxy (`127.0.0.1:7380` HTTP, `127.0.0.1:7381` SOCKS5) as the `bifrost-client` service. It starts automatically (delayed) with Windows and restarts after a failure. Signed-in users may start and stop it without administrator rights, so Quick Access can connect and disconnect. |
+| Bifrost server service | Off | Runs a proxy server (`:7080` HTTP, `:7180` SOCKS5) as the `bifrost-server` service for other devices. It only accepts clients from loopback and private networks, and setup opens the Windows Firewall for private and domain networks only. Add authentication before widening either. |
+| Bifrost Quick Access | On | The desktop app with a Start menu entry. With the client service installed it controls that service (see [Desktop Client](desktop-client#service-mode)). |
+| Start at sign-in | On | Starts Quick Access hidden in the tray for every user who signs in. Only available with the app. |
+
+When the client service is selected and there is no client configuration yet, setup asks for the address of your Bifrost server (`host:port`). You can leave it empty and add servers later in Quick Access or the web dashboard.
+
+Quick Access needs the Microsoft Edge WebView2 Runtime. Windows 11 includes it; on a Windows 10 PC without it, setup installs it.
+
+## Where things go
+
+| Path | Contents |
+|------|----------|
+| `C:\Program Files\Bifrost` | Programs, icon, license, uninstaller. Only administrators can change it. |
+| `C:\ProgramData\Bifrost\client.yaml` | Client service configuration |
+| `C:\ProgramData\Bifrost\server.yaml` | Server service configuration |
+| `C:\ProgramData\Bifrost\logs` | Service logs (rotated at 10 MB, 5 files kept) |
+
+The configuration folder does not inherit the ProgramData permissions: SYSTEM and Administrators have full control, and Users can read it. Quick Access reads the client configuration to find the service's local API.
+
+Setup writes a configuration file only when it does not exist yet. Upgrades and uninstalls never change or delete your configuration.
+
+Edit the configuration in the web dashboard (client: `http://127.0.0.1:7383`, server: `http://127.0.0.1:7081`), in Quick Access, or in a text editor run as administrator. Listener changes need a service restart (**Restart Client** in Quick Access, or `Restart-Service bifrost-client`).
+
+## Upgrades
+
+Run a newer setup over an existing installation. It keeps your previous choices; the components page shows them pre-selected. Setup:
+
+1. asks a running Quick Access to quit (closing its window only hides it to the tray),
+2. checks that no Bifrost program is in use,
+3. stops and removes the services, replaces the files, and registers and starts the services you selected.
+
+If a step fails, setup registers the services it removed again, so the PC is not left without them. Setup writes a log to `%TEMP%\Bifrost-installer-<version>.log`.
+
+## Uninstall
+
+Use **Settings → Apps → Installed apps → Bifrost → Uninstall**. The uninstaller stops and removes both services, the firewall rule, the Start menu entry and the sign-in entry, and deletes exactly the files setup installed. Your configuration and logs in `C:\ProgramData\Bifrost` stay; delete that folder yourself if you no longer need it.
+
+## Silent install
+
+For scripted deployment, run setup with `/S` and any of these options:
+
+| Option | Effect |
+|--------|--------|
+| `/CLIENT`, `/NOCLIENT` | Install (default) or leave out the client service |
+| `/SERVER`, `/NOSERVER` | Install or leave out (default) the server service |
+| `/GUI`, `/NOGUI` | Install (default) or leave out Bifrost Quick Access |
+| `/AUTOSTART`, `/NOAUTOSTART` | Start Quick Access at sign-in (default on) |
+| `/UPSTREAM=host:port` | Bifrost server for a newly created client configuration |
+
+On an upgrade, options you do not pass keep the installed choice.
+
+```powershell
+# Client service only, pointed at a server, no desktop app
+.\Bifrost-1.2.3-setup.exe /S /NOGUI /UPSTREAM=proxy.example.com:7080
+
+# Add the server service to an existing installation
+.\Bifrost-1.2.3-setup.exe /S /SERVER
+
+# Silent uninstall; /PURGE also deletes C:\ProgramData\Bifrost
+& "C:\Program Files\Bifrost\uninstall.exe" /S /PURGE
+```
+
+The exit code is `0` on success and `1` on failure.
+
+## How the services are registered
+
+Setup registers each service with the program's own command, the same one you can run yourself:
+
+```powershell
+bifrost-client.exe service install -c C:\ProgramData\Bifrost\client.yaml --allow-user-control
+bifrost-server.exe service install -c C:\ProgramData\Bifrost\server.yaml
+```
+
+`service install` uses the Windows Service Control Manager directly:
+
+- automatic start, delayed so it does not slow down sign-in
+- restart after 5 s, 15 s and 60 s on failure (also when the process exits with an error), with the failure count reset after a day
+- `--allow-user-control` (client only) adds start and stop rights for interactive users to the service's permissions; nothing else changes
+- `service uninstall` stops the service, waits for it to stop, and deletes it
+
+```mermaid
+flowchart LR
+    Setup[Bifrost setup] -->|service install| SCM[Service Control Manager]
+    SCM --> Client[bifrost-client service]
+    SCM --> Server[bifrost-server service]
+    Quick[Bifrost Quick Access] -->|start / stop| SCM
+    Quick -->|status, servers, VPN, config| API[Client API 127.0.0.1:7383]
+    Client --- API
+```
+
+## Building the installer
+
+The installer is built in CI by `.github/workflows/windows-installer.yml`, which also runs a full install, upgrade and uninstall test on a disposable Windows runner. Tagged releases attach the setup to the release.
+
+To build it yourself you need NSIS 3, Go, Node.js and the Wails v3 CLI:
+
+```powershell
+# Builds the web dashboards, both CLIs and the desktop app, then the setup
+pwsh packaging/windows/package.ps1 -Version 1.2.3
+
+# Or package binaries you already built (windows/amd64)
+pwsh packaging/windows/package.ps1 -Version 1.2.3 -BinDir C:\path\to\bin
+```
+
+The setup is written to `dist/installer/`. The script also runs on macOS and Linux with an NSIS 3 `makensis` on `PATH`; add `-NoWebView2Bootstrapper` to build without downloading Microsoft's WebView2 bootstrapper.
+
+Code signing is prepared but off. The workflow signs the programs and the setup with Azure Artifact Signing once these repository secrets exist: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT` and `AZURE_SIGNING_PROFILE`.

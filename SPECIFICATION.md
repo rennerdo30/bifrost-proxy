@@ -1688,6 +1688,33 @@ make desktop-build     # desktop/bin/bifrost-quick
 
 Builds go through `wails3` and the Taskfiles in `desktop/` (`desktop/build/config.yml` holds the product metadata). Ubuntu 24.04 builds require the GTK3 and WebKitGTK 4.1 development packages. The Windows binary cross-compiles without cgo. See the desktop-client documentation for exact commands and runtime requirements.
 
+### 19.5 Service Mode
+
+On Windows, when the `bifrost-client` service is installed, the app runs in service mode instead of embedding a client (two clients would bind the same ports). `App.GetMode()` reports `"service"` or `"embedded"`; the UI shows a Service badge.
+
+- **Connect/Disconnect** start and stop the service through the Service Control Manager with minimal access rights (`SERVICE_START`/`SERVICE_STOP`/`SERVICE_QUERY_STATUS`). `bifrost-client service install --allow-user-control` grants interactive users (`IU`) start and stop on the service DACL, so no elevation is needed.
+- **Status, server selection, VPN** use the service's client API (`GET /api/v1/status`, `POST /api/v1/server/select`, `POST /api/v1/vpn/enable|disable`).
+- **Server and listener edits** are sent as `PUT /api/v1/config` with `servers`, `server` and `proxy` keys. The client applies a `servers` update in memory (validated before any other field changes) and persists it.
+- **Restart Client** stops and starts the service.
+- The API address and token come from the service's config file, located through the service registration (`-c <path>`).
+
+### 19.6 Windows Installer
+
+`packaging/windows/` builds an NSIS 3 setup (`Bifrost-<version>-setup.exe`, per-machine, x64):
+
+| Component | Default | Registration |
+|-----------|---------|--------------|
+| Client service | on | `bifrost-client service install -c %ProgramData%\Bifrost\client.yaml --allow-user-control` |
+| Server service | off | `bifrost-server service install -c %ProgramData%\Bifrost\server.yaml`, firewall rule for private/domain profiles |
+| Bifrost Quick Access | on | Start menu entry; WebView2 Runtime installed if missing |
+| Start at sign-in | on | `HKLM\...\Run`: `bifrost-quick.exe --hidden` |
+
+Windows service registration (`internal/service`) uses `golang.org/x/sys/windows/svc/mgr`: delayed automatic start, recovery actions restart/5s, restart/15s, restart/60s with a one-day reset (also on non-crash failures), rollback of a half-created service, and stop-and-wait before deletion.
+
+The setup creates `%ProgramData%\Bifrost` with a protected ACL (SYSTEM and Administrators full control, Users read) and writes `client.yaml`/`server.yaml` only when missing. Upgrades keep the installed components unless overridden, ask a running Quick Access to quit through the session-local event `Local\BifrostQuickAccess.Exit`, check for locked files, and re-register removed services after a failure. Uninstall removes exactly the files in `install-manifest.txt`, both services, the firewall rule and the sign-in entry, and keeps the configuration unless `/PURGE` is passed. Silent options: `/S`, `/CLIENT|/NOCLIENT`, `/SERVER|/NOSERVER`, `/GUI|/NOGUI`, `/AUTOSTART|/NOAUTOSTART`, `/UPSTREAM=host:port`. Text is in English and German.
+
+CI (`.github/workflows/windows-installer.yml`) builds the setup on `windows-latest` with a pinned, checksum-verified NSIS 3.13 and runs a lifecycle test (fresh install, component changes on upgrade, configuration kept, uninstall, purge). Release builds attach the setup and its SHA-256. Azure Artifact Signing runs when its secrets are configured.
+
 ## 20. Mobile Client
 
 A cross-platform mobile client built with React Native and Expo.

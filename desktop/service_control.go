@@ -14,15 +14,9 @@ const (
 	// serviceStartTimeout bounds how long Connect waits for the service to
 	// report running.
 	serviceStartTimeout = 20 * time.Second
-	// serviceStopTimeout bounds how long Disconnect waits for it to stop.
-	serviceStopTimeout = 30 * time.Second
 	// servicePollInterval is how often the state is re-queried while waiting.
 	servicePollInterval = 250 * time.Millisecond
 )
-
-// errServiceUnsupported is returned by the controller on platforms without
-// service-mode support.
-var errServiceUnsupported = errors.New("controlling the client service is not supported on this platform")
 
 // serviceController starts, stops and inspects the installed client service.
 // The GUI switches to service mode when Installed reports true.
