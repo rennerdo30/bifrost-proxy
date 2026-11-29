@@ -400,6 +400,7 @@ func run(cmd *cobra.Command, args []string) error {
 var (
 	serviceConfigPath string
 	serviceName       string
+	serviceUserCtl    bool
 )
 
 func newServiceCommand() *cobra.Command {
@@ -422,6 +423,7 @@ On Windows: Registers a Windows Service`,
 	}
 	installCmd.Flags().StringVarP(&serviceConfigPath, "config", "c", "", "Path to config file (required)")
 	installCmd.Flags().StringVar(&serviceName, "name", "", "Service name (default: bifrost-client)")
+	installCmd.Flags().BoolVar(&serviceUserCtl, "allow-user-control", false, "Windows: let signed-in users start and stop the service without elevation (used by the desktop app)")
 	_ = installCmd.MarkFlagRequired("config") //nolint:errcheck // Flag registration only fails on invalid flag name
 
 	// Uninstall command
@@ -467,10 +469,11 @@ func runServiceInstall(cmd *cobra.Command, args []string) error {
 	}
 
 	cfg := service.Config{
-		Type:       service.TypeClient,
-		Name:       serviceName,
-		BinaryPath: exePath,
-		ConfigPath: serviceConfigPath,
+		Type:             service.TypeClient,
+		Name:             serviceName,
+		BinaryPath:       exePath,
+		ConfigPath:       serviceConfigPath,
+		AllowUserControl: serviceUserCtl,
 	}
 
 	mgr, err := service.New(cfg)

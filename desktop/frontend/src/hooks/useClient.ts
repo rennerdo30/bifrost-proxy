@@ -63,6 +63,13 @@ export interface ProxySettings {
  * deriving the button from reachability alone made it offer "Connect" while
  * Connect was a no-op on the already-running client.
  */
+/**
+ * How the GUI runs the client: 'embedded' runs it inside the app, 'service'
+ * controls the installed Bifrost client service (Connect/Disconnect start and
+ * stop the service).
+ */
+export type ClientMode = 'embedded' | 'service';
+
 export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected' | 'unreachable' | 'error' | 'offline';
 
 // Running inside the Wails webview (WebView2 on Windows, WKWebView on macOS,
@@ -128,6 +135,7 @@ const mockAPI = {
   OpenWebDashboard: async () => { window.open('http://127.0.0.1:3129', '_blank'); },
   Quit: async () => { if (import.meta.env.DEV) console.log('Mock: Quit'); },
   IsConnected: async () => false,
+  GetMode: async (): Promise<ClientMode> => 'embedded',
 };
 
 type AppAPI = typeof mockAPI;
@@ -156,8 +164,16 @@ export function useClient() {
   const [restarting, setRestarting] = useState(false);
   const [vpnToggling, setVpnToggling] = useState(false);
   const [serverSwitching, setServerSwitching] = useState(false);
+  const [mode, setMode] = useState<ClientMode>('embedded');
 
   const api = getAPI();
+
+  // The mode is fixed for the app's lifetime; read it once.
+  useEffect(() => {
+    api.GetMode()
+      .then((m) => setMode(m === 'service' ? 'service' : 'embedded'))
+      .catch(() => setMode('embedded'));
+  }, [api]);
 
   // Fetch status
   const refreshStatus = useCallback(async () => {
@@ -422,6 +438,7 @@ export function useClient() {
     restarting,
     vpnToggling,
     serverSwitching,
+    mode,
     connect,
     disconnect,
     selectServer,

@@ -3,6 +3,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -869,6 +870,20 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 		return err
 	}
 
+	// The named server list. It used to be persisted to the YAML but never
+	// applied in memory, so GET /api/v1/servers and server selection kept
+	// using the old list until the next restart. Parsed before anything is
+	// mutated, so a malformed list rejects the whole update.
+	var newServers []config.NamedServer
+	_, serversUpdated := updates["servers"]
+	if serversUpdated {
+		parsed, err := parseServersUpdate(updates["servers"])
+		if err != nil {
+			return err
+		}
+		newServers = parsed
+	}
+
 	// Handle route add/remove operations specially. These pseudo-keys are sent
 	// by the routes CRUD handlers and must mutate c.config.Routes directly.
 	// They are translated into a full "routes" replacement so they never reach
@@ -924,6 +939,9 @@ func (c *Client) updateConfig(updates map[string]interface{}) error {
 	}
 
 	// Apply updates to the config
+	if serversUpdated {
+		c.config.Servers = newServers
+	}
 	if server, ok := updates["server"].(map[string]interface{}); ok {
 		if addr, ok := server["address"].(string); ok {
 			c.config.Server.Address = addr
@@ -1513,6 +1531,25 @@ func (c *Client) setSystemProxyEnabled(enabled bool) {
 
 // parseRouteUpdate converts a route map (as sent by the routes CRUD handler)
 // into a config.ClientRouteConfig.
+// parseServersUpdate decodes a "servers" config update (a JSON array of named
+// servers, as sent by PUT /api/v1/config) into the config type.
+func parseServersUpdate(raw interface{}) ([]config.NamedServer, error) {
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid servers payload: %w", err)
+	}
+	var servers []config.NamedServer
+	if err := json.Unmarshal(data, &servers); err != nil {
+		return nil, fmt.Errorf("invalid servers payload: %w", err)
+	}
+	for i, srv := range servers {
+		if srv.Name == "" || srv.Address == "" {
+			return nil, fmt.Errorf("invalid servers payload: entry %d needs a name and an address", i)
+		}
+	}
+	return servers, nil
+}
+
 func parseRouteUpdate(raw interface{}) (config.ClientRouteConfig, error) {
 	m, ok := raw.(map[string]interface{})
 	if !ok {
