@@ -16,24 +16,25 @@ import (
 // Every top-level field of config.ServerConfig must have a constant here —
 // TestConfigSectionsCoverServerConfig enforces that.
 const (
-	SectionServer        = "server"
-	SectionBackends      = "backends"
-	SectionRoutes        = "routes"
-	SectionAuth          = "auth"
-	SectionRateLimit     = "rate_limit"
-	SectionAccessControl = "access_control"
-	SectionAccessLog     = "access_log"
-	SectionMetrics       = "metrics"
-	SectionLogging       = "logging"
-	SectionWebUI         = "web_ui"
-	SectionAPI           = "api"
-	SectionHealthCheck   = "health_check"
-	SectionAutoUpdate    = "auto_update"
-	SectionCache         = "cache"
-	SectionNetwork       = "network"
-	SectionSession       = "session"
-	SectionMITM          = "mitm"
-	SectionMesh          = "mesh"
+	SectionServer          = "server"
+	SectionBackends        = "backends"
+	SectionRoutes          = "routes"
+	SectionAuth            = "auth"
+	SectionRateLimit       = "rate_limit"
+	SectionAccessControl   = "access_control"
+	SectionDomainBlocklist = "domain_blocklist"
+	SectionAccessLog       = "access_log"
+	SectionMetrics         = "metrics"
+	SectionLogging         = "logging"
+	SectionWebUI           = "web_ui"
+	SectionAPI             = "api"
+	SectionHealthCheck     = "health_check"
+	SectionAutoUpdate      = "auto_update"
+	SectionCache           = "cache"
+	SectionNetwork         = "network"
+	SectionSession         = "session"
+	SectionMITM            = "mitm"
+	SectionMesh            = "mesh"
 )
 
 // ConfigMeta describes which config sections are hot-reloadable.
@@ -100,6 +101,7 @@ var configSectionDescriptions = []struct {
 	{SectionAuth, "Authentication settings"},
 	{SectionRateLimit, "Rate limiting and bandwidth configuration"},
 	{SectionAccessControl, "IP whitelist/blacklist rules"},
+	{SectionDomainBlocklist, "Destination domain blocklist and exceptions"},
 	{SectionAccessLog, "Access logging settings"},
 	{SectionMetrics, "Prometheus metrics settings"},
 	{SectionLogging, "Application logging"},
@@ -361,6 +363,14 @@ var configSectionComparators = []struct {
 	{SectionAuth, func(c *config.ServerConfig) any { return c.Auth }},
 	{SectionRateLimit, func(c *config.ServerConfig) any { return c.RateLimit }},
 	{SectionAccessControl, func(c *config.ServerConfig) any { return c.AccessControl }},
+	{SectionDomainBlocklist, func(c *config.ServerConfig) any {
+		blocklist := c.DomainBlocklist
+		// The API omits empty allowlists when returning the config.
+		if len(blocklist.Allowlist) == 0 {
+			blocklist.Allowlist = nil
+		}
+		return blocklist
+	}},
 	{SectionAccessLog, func(c *config.ServerConfig) any { return c.AccessLog }},
 	{SectionMetrics, func(c *config.ServerConfig) any { return c.Metrics }},
 	{SectionLogging, func(c *config.ServerConfig) any { return c.Logging }},

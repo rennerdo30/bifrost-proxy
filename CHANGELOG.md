@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The server can filter HTTP, HTTPS CONNECT, and SOCKS5 destinations with the
+  built-in dns-blocklist lite feed. New standard server configs enable it.
 - The client dashboard Setup tab shows the upstream server and active local
   proxy addresses with copyable commands and Windows, macOS, and Linux guidance
 - The client dashboard can select the network interface used to reach the

@@ -68,6 +68,7 @@ type SOCKS5Handler struct {
 	authenticateWithInfo func(ctx context.Context, username, password string) (*auth.UserInfo, error)
 	authRequired         bool
 	accessCheck          func(clientIP string) (bool, string)
+	blockDomain          func(domain string) bool
 	rateLimitUser        func(username, clientIP string) bool
 	accessLogger         accesslog.Logger
 	bandwidth            *ratelimit.BandwidthConfig
@@ -89,6 +90,7 @@ type SOCKS5HandlerConfig struct {
 	AuthenticateWithInfo func(ctx context.Context, username, password string) (*auth.UserInfo, error)
 	AuthRequired         bool
 	AccessCheck          func(clientIP string) (bool, string)
+	BlockDomain          func(domain string) bool
 	RateLimitUser        func(username, clientIP string) bool
 	AccessLogger         accesslog.Logger
 	Bandwidth            *ratelimit.BandwidthConfig
@@ -143,6 +145,7 @@ func NewSOCKS5Handler(cfg SOCKS5HandlerConfig) *SOCKS5Handler {
 		authenticateWithInfo: cfg.AuthenticateWithInfo,
 		authRequired:         cfg.AuthRequired,
 		accessCheck:          cfg.AccessCheck,
+		blockDomain:          cfg.BlockDomain,
 		rateLimitUser:        cfg.RateLimitUser,
 		accessLogger:         cfg.AccessLogger,
 		bandwidth:            cfg.Bandwidth,
@@ -523,6 +526,15 @@ func (h *SOCKS5Handler) handleConnect(ctx context.Context, conn net.Conn, target
 			}
 			return errors.New("rate limit exceeded")
 		}
+	}
+
+	if h.blockDomain != nil && h.blockDomain(domain) {
+		h.sendReply(conn, socks5ReplyConnNotAllowed, nil)
+		if entry != nil {
+			entry.StatusCode = int(socks5ReplyConnNotAllowed)
+			entry.Error = "destination blocked by domain blocklist"
+		}
+		return nil
 	}
 
 	be := h.getBackend(domain, clientIP)

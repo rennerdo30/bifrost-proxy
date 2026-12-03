@@ -69,6 +69,10 @@ access_control:
   whitelist: []               # Allowed IPs/CIDRs (empty = allow all)
   blacklist: []               # Denied IPs/CIDRs (always blocked)
 
+domain_blocklist:
+  enabled: true                # Download the built-in lite feed in the background
+  allowlist: []                # Exact destination names exempt from blocking
+
 # Access logging
 # Log all connections handled by the server.
 access_log:

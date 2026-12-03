@@ -54,6 +54,7 @@ type HTTPHandler struct {
 	negotiateAuth     func(ctx context.Context, req *http.Request) (*NegotiateResult, error)
 	authRequired      bool
 	accessCheck       func(clientIP string) (bool, string)
+	blockDomain       func(domain string) bool
 	rateLimitUser     func(username, clientIP string) bool
 	accessLogger      accesslog.Logger
 	bandwidth         *ratelimit.BandwidthConfig
@@ -79,6 +80,7 @@ type HTTPHandlerConfig struct {
 	NegotiateAuth func(ctx context.Context, req *http.Request) (*NegotiateResult, error)
 	AuthRequired  bool
 	AccessCheck   func(clientIP string) (bool, string)
+	BlockDomain   func(domain string) bool
 	RateLimitUser func(username, clientIP string) bool
 	AccessLogger  accesslog.Logger
 	Bandwidth     *ratelimit.BandwidthConfig
@@ -145,6 +147,7 @@ func NewHTTPHandler(cfg HTTPHandlerConfig) *HTTPHandler {
 		negotiateAuth:     cfg.NegotiateAuth,
 		authRequired:      cfg.AuthRequired,
 		accessCheck:       cfg.AccessCheck,
+		blockDomain:       cfg.BlockDomain,
 		rateLimitUser:     cfg.RateLimitUser,
 		accessLogger:      cfg.AccessLogger,
 		bandwidth:         cfg.Bandwidth,
@@ -363,6 +366,13 @@ func (h *HTTPHandler) ServeConn(ctx context.Context, conn net.Conn) {
 			h.sendHTTPError(counting, http.StatusTooManyRequests, "Too Many Requests")
 			return
 		}
+	}
+
+	if h.blockDomain != nil && h.blockDomain(util.GetHostFromRequest(host)) {
+		entry.StatusCode = http.StatusForbidden
+		entry.Error = "destination blocked by domain blocklist"
+		h.sendHTTPError(counting, http.StatusForbidden, "Destination blocked by domain blocklist")
+		return
 	}
 
 	// Handle based on method

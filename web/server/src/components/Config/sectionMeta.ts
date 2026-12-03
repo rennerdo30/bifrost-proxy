@@ -29,6 +29,7 @@ export const CONFIG_SECTION_KEYS = [
   'auth',
   'rate_limit',
   'access_control',
+  'domain_blocklist',
   'access_log',
   'metrics',
   'logging',
@@ -121,6 +122,9 @@ export const CONFIG_SECTIONS: ConfigSectionMeta[] = [
   ]),
   meta('access_control', 'Access Control', 'Access Control', 'Security & Access', true, [
     'whitelist', 'blacklist', 'ip', 'acl', 'allow', 'deny', 'cidr', 'block',
+  ]),
+  meta('domain_blocklist', 'Domain Blocklist', 'Domain Blocklist', 'Security & Access', false, [
+    'dns', 'domain', 'ad blocking', 'tracker', 'allowlist', 'exception',
   ]),
   meta('mitm', 'HTTPS Interception (MITM)', 'MITM', 'Security & Access', false, [
     'mitm', 'https', 'interception', 'ca', 'debug', 'decrypt', 'certificate',

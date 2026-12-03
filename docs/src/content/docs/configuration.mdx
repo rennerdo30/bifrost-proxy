@@ -291,6 +291,37 @@ grants the `Host` check that blocks DNS rebinding. Both rules, the matching
 semantics, and the `["*"]` opt-out are documented in
 [the WebSocket API reference](/api/websocket/#origin-restrictions).
 
+### Domain Blocklist
+
+Bifrost Server can block destinations on its HTTP, HTTPS CONNECT, and SOCKS5
+proxies using the [dns-blocklist lite feed](https://github.com/rennerdo30/dns-blocklist).
+New server configurations from the standard example, Docker image, and
+Windows installer enable the feed. The OpenWrt template leaves it off to
+save memory. On an existing server, enable it under **Config → Security &
+Access → Domain Blocklist** or in the server YAML.
+
+```yaml
+domain_blocklist:
+  enabled: true
+  allowlist:
+    - example.com
+```
+
+Restart the server to apply these settings. The allowlist exempts exact
+hostnames. Feed entries also match exact names, so a parent domain and its
+subdomains are evaluated separately.
+
+The server fetches the feed over HTTPS in the background at startup and
+every six hours. A failed fetch retries after five minutes and keeps the
+last successful list in memory. Filtering starts after the first successful
+download on each server start. Check the server log for the download result
+and active entry count.
+
+Blocked HTTP and CONNECT requests get a `403` response. Blocked SOCKS5
+connections get a policy refusal. The filter covers requests that reach the
+Bifrost Server with a destination hostname. DNS queries, requests sent to an
+IP address, and client routes marked `direct` are outside its scope.
+
 ### MITM Inspection
 
 Off by default. When enabled, the proxy terminates TLS with a certificate it

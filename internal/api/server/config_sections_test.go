@@ -28,6 +28,15 @@ func sectionTestBaseConfig() *config.ServerConfig {
 	}
 }
 
+func TestDomainBlocklistEmptyAllowlistDoesNotRequireRestart(t *testing.T) {
+	current := config.DefaultServerConfig()
+	current.DomainBlocklist.Enabled = true
+	current.DomainBlocklist.Allowlist = []string{}
+	next := current
+	next.DomainBlocklist.Allowlist = nil
+	assert.Empty(t, detectChangedSections(&current, &next))
+}
+
 // TestDetectChangedSections_EachSectionDetected asserts that mutating exactly
 // one config section reports exactly that section — for every section of
 // ServerConfig. This is the regression guard for the class of bug where a
@@ -58,6 +67,9 @@ func TestDetectChangedSections_EachSectionDetected(t *testing.T) {
 		}},
 		{SectionAccessControl, func(c *config.ServerConfig) {
 			c.AccessControl.Blacklist = []string{"10.0.0.0/8"}
+		}},
+		{SectionDomainBlocklist, func(c *config.ServerConfig) {
+			c.DomainBlocklist.Enabled = true
 		}},
 		{SectionAccessLog, func(c *config.ServerConfig) {
 			c.AccessLog.Enabled = true

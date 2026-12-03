@@ -45,6 +45,9 @@ access_control:
   whitelist: []   # Allowed IPs/CIDRs (empty = allow all)
   blacklist: []   # Denied IPs/CIDRs (always blocked)
 
+domain_blocklist:
+  enabled: false  # Set true to load the built-in lite feed on routers with spare RAM
+
 access_log:
   enabled: false  # Disable to save I/O and memory
 

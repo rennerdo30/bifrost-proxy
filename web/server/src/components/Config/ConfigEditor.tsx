@@ -15,6 +15,7 @@ import { RoutesSection } from './sections/RoutesSection'
 import { AuthSection } from './sections/AuthSection'
 import { RateLimitSection } from './sections/RateLimitSection'
 import { AccessControlSection } from './sections/AccessControlSection'
+import { DomainBlocklistSection } from './sections/DomainBlocklistSection'
 import { AccessLogSection } from './sections/AccessLogSection'
 import { MetricsSection } from './sections/MetricsSection'
 import { LoggingSection } from './sections/LoggingSection'
@@ -540,6 +541,11 @@ export function ConfigEditor({
           <AccessControlSection
             config={currentConfig.access_control || defaultAccessControl}
             onChange={(access_control) => updateConfig({ access_control })}
+          />
+
+          <DomainBlocklistSection
+            config={currentConfig.domain_blocklist}
+            onChange={(domain_blocklist) => updateConfig({ domain_blocklist })}
           />
 
           <MITMSection
