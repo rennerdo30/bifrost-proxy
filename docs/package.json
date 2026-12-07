@@ -11,9 +11,9 @@
   "dependencies": {
     "@astrojs/starlight": "^0.43.2",
     "@mermaid-js/layout-elk": "^1.0.2",
-    "astro": "^7.4.13",
+    "astro": "^7.4.14",
     "astro-mermaid": "^2.2.1",
-    "mermaid": "^12.4.0",
+    "mermaid": "^12.4.1",
     "starlight-theme-galaxy": "^1.0.0"
   },
   "overrides": {
