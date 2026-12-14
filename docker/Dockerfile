@@ -42,7 +42,7 @@ ARG COMMIT=docker
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags "-s -w -X github.com/rennerdo30/bifrost-proxy/internal/version.Version=${VERSION} -X github.com/rennerdo30/bifrost-proxy/internal/version.GitCommit=${COMMIT} -X github.com/rennerdo30/bifrost-proxy/internal/version.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o bin/bifrost-server ./cmd/server
 
 # Runtime stage
-FROM alpine:3.24
+FROM alpine:3.25
 
 WORKDIR /app
 
