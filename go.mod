@@ -15,8 +15,8 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/crypto v0.61.0
-	golang.org/x/net v0.64.0
+	golang.org/x/crypto v0.62.0
+	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
